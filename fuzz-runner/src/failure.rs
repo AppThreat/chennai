@@ -1,0 +1,529 @@
+//! How a run failed, read from its end and from what it printed.
+//!
+//! What a program prints is the word of that program. It decides which failures are counted as one and
+//! which line a report names, and nothing else.
+
+/// The end of a process.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ended {
+    pub exit: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Ended by a signal, without a report of its own.
+    Crash,
+    Panic,
+    Sanitizer,
+    Hang,
+    Memory,
+    /// A condition that the harness checks did not hold.
+    Check,
+    /// Valid records are missing from a result that the program calls a success.
+    LostResult,
+    /// Two programs, or two versions of one, give different results.
+    Difference,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 8] = [
+        Kind::Crash,
+        Kind::Panic,
+        Kind::Sanitizer,
+        Kind::Hang,
+        Kind::Memory,
+        Kind::Check,
+        Kind::LostResult,
+        Kind::Difference,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Crash => "crash",
+            Kind::Panic => "panic",
+            Kind::Sanitizer => "sanitizer",
+            Kind::Hang => "hang",
+            Kind::Memory => "memory",
+            Kind::Check => "check",
+            Kind::LostResult => "lost_result",
+            Kind::Difference => "difference",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Frame {
+    pub function: String,
+    pub file: String,
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: Kind,
+    /// One line, in the words of the program where it has some.
+    pub summary: String,
+    /// The innermost first.
+    pub frames: Vec<Frame>,
+}
+
+const MAX_FRAMES: usize = 64;
+const MAX_SUMMARY: usize = 300;
+/// The frames that tell failures apart.
+const TELLING: usize = 3;
+
+fn cut(text: &str) -> String {
+    text.trim().chars().take(MAX_SUMMARY).collect()
+}
+
+fn signal_name(signal: i32) -> String {
+    match signal {
+        4 => "SIGILL".into(),
+        5 => "SIGTRAP".into(),
+        6 => "SIGABRT".into(),
+        7 => "SIGBUS".into(),
+        8 => "SIGFPE".into(),
+        9 => "SIGKILL".into(),
+        11 => "SIGSEGV".into(),
+        31 => "SIGSYS".into(),
+        n => format!("signal {n}"),
+    }
+}
+
+/// How the run failed, or `None` when it did not. An error that the program reports with an exit status
+/// of its own is an answer and no failure.
+pub fn read(output: &str, ended: Ended) -> Option<Failure> {
+    let lines: Vec<&str> = output.lines().collect();
+    let found = |kind, summary: &str, frames| Some(Failure { kind, summary: cut(summary), frames });
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        let rest = &lines[at..];
+        if let Some((_, what)) = line.split_once("ERROR: AddressSanitizer: ") {
+            let class = what.split_whitespace().next().unwrap_or(what);
+            let kind = if what.starts_with("requested allocation size") || what.starts_with("allocator is out of memory") {
+                Kind::Memory
+            } else if class == "ABRT" {
+                // The program ended itself, as a failed assertion does.
+                Kind::Crash
+            } else {
+                Kind::Sanitizer
+            };
+            let access = rest.iter().take(4).find_map(|l| {
+                let l = l.trim();
+                let of = l.find(" of size ").filter(|_| l.starts_with("READ") || l.starts_with("WRITE"))?;
+                Some(format!(", {}", l[..(of + 9 + l[of + 9..].find(' ').unwrap_or(l.len() - of - 9)).min(l.len())].trim()))
+            });
+            let zero = rest.iter().take(8).any(|l| l.contains("address points to the zero page"));
+            let summary = match class {
+                "requested" | "allocator" => what.to_string(),
+                "SEGV" if zero => "SEGV at an address near zero".into(),
+                class => format!("{class}{}", access.unwrap_or_default()),
+            };
+            return found(kind, &format!("AddressSanitizer: {summary}"), native_frames(rest));
+        }
+        // Go says `panic: runtime error:`, which names no place.
+        if let Some((place, what)) = line.split_once(": runtime error: ")
+            && let Some((file, line)) = place_of(place)
+        {
+            let mut frames = native_frames(rest);
+            if frames.is_empty() {
+                frames.push(Frame { function: String::new(), file, line });
+            }
+            return found(Kind::Sanitizer, &format!("UndefinedBehaviorSanitizer: {what}"), frames);
+        }
+        if let Some((_, what)) = line.split_once("ERROR: libFuzzer: ") {
+            let kind = match what {
+                w if w.starts_with("timeout") => Kind::Hang,
+                w if w.starts_with("out-of-memory") => Kind::Memory,
+                _ => Kind::Crash,
+            };
+            // A panic that came before says more.
+            return found(kind, &format!("libFuzzer: {what}"), native_frames(rest));
+        }
+        if trimmed.starts_with("thread '") && trimmed.contains("' has overflowed its stack") {
+            return found(Kind::Panic, "stack overflow", native_frames(rest));
+        }
+        if let Some(what) = trimmed.strip_prefix("memory allocation of ").filter(|w| w.contains("bytes failed")) {
+            return found(Kind::Memory, &format!("memory allocation of {what}"), rust_frames(rest));
+        }
+        if trimmed.starts_with("thread '") && trimmed.contains(" panicked at ") {
+            return Some(rust_panic(trimmed, rest));
+        }
+        let go = trimmed.strip_prefix("panic: ").map(|w| (Kind::Panic, w)).or_else(|| {
+            trimmed.strip_prefix("fatal error: ").map(|w| {
+                (if w.contains("out of memory") || w.contains("cannot allocate memory") { Kind::Memory } else { Kind::Panic }, w)
+            })
+        });
+        if let Some((kind, what)) = go
+            && rest.iter().any(|l| l.starts_with("goroutine ") || l.starts_with("runtime stack:"))
+        {
+            let what = what.split(" [recovered").next().unwrap_or(what);
+            return found(kind, what, go_frames(rest));
+        }
+    }
+    if ended.exit == Some(1)
+        && let Some(at) = lines.iter().position(|l| l.trim_start().starts_with("--- FAIL: Fuzz"))
+    {
+        // `    x_test.go:12: message`, after the line that names the test.
+        let said = lines[at + 1..].iter().map(|l| l.trim()).find(|l| l.contains("_test.go:"));
+        let (place, what) = said.and_then(|s| s.split_once(": ")).unwrap_or(("", "the fuzz test failed"));
+        let frames = place_of(place).map(|(file, line)| Frame { function: String::new(), file, line });
+        return found(Kind::Check, what, frames.into_iter().collect());
+    }
+    match ended.signal.or_else(|| ended.exit.filter(|e| (129..=159).contains(e)).map(|e| e - 128)) {
+        Some(9) => found(Kind::Memory, "the system ended the program, as it does when memory runs out", Vec::new()),
+        // Asked to end, which is not a defect.
+        Some(1 | 2 | 15) | None => None,
+        Some(signal) => found(Kind::Crash, &format!("ended by {}", signal_name(signal)), Vec::new()),
+    }
+}
+
+fn rust_panic(first: &str, rest: &[&str]) -> Failure {
+    let place = first.split(" panicked at ").nth(1).unwrap_or_default();
+    // Before Rust 1.73 the message stood on the same line, in quotes.
+    let (place, summary) = match place.strip_suffix(':') {
+        Some(place) => (place, rest.get(1).copied().unwrap_or_default()),
+        None => place.rsplit_once(", ").map_or((place, ""), |(what, place)| (place, what)),
+    };
+    let mut frames = rust_frames(rest);
+    if let Some((file, line)) = place_of(place) {
+        // The backtrace names the file with its folder, and the message need not.
+        let known = frames.iter().position(|f| f.line == line && (f.file.ends_with(&file) || file.ends_with(&f.file)));
+        match known {
+            Some(at) => drop(frames.drain(..at)),
+            None if file.starts_with("/rustc/") || file.contains("/library/") => {}
+            None => frames.insert(0, Frame { function: String::new(), file, line }),
+        }
+    }
+    Failure { kind: Kind::Panic, summary: cut(summary), frames }
+}
+
+/// `file:line` or `file:line:column`.
+fn place_of(text: &str) -> Option<(String, Option<u32>)> {
+    let text = text.trim().trim_end_matches(')').trim_end_matches(':');
+    let mut parts = text.rsplitn(3, ':');
+    let (last, before, first) = (parts.next()?, parts.next()?, parts.next());
+    match (before.parse::<u32>(), first) {
+        (Ok(line), Some(file)) if last.parse::<u32>().is_ok() => Some((file.to_string(), Some(line))),
+        _ => {
+            let line = last.parse().ok()?;
+            let file = first.map_or_else(|| before.to_string(), |first| format!("{first}:{before}"));
+            (!file.is_empty()).then_some((file, Some(line)))
+        }
+    }
+}
+
+/// `    #1 0x55d0 in parse /src/a.c:12:3`
+fn native_frames(lines: &[&str]) -> Vec<Frame> {
+    let mut out: Vec<Frame> = Vec::new();
+    for line in lines {
+        let Some(rest) = line.trim_start().strip_prefix('#') else {
+            // The stack of the access comes first. Those of the allocation and the release follow it.
+            if !out.is_empty() && (line.trim().is_empty() || line.contains("SUMMARY: ")) {
+                break;
+            }
+            continue;
+        };
+        let Some((number, rest)) = rest.split_once(' ') else { continue };
+        if number.parse::<u32>().is_err() {
+            continue;
+        }
+        if number == "0" && !out.is_empty() {
+            break;
+        }
+        let Some((_, named)) = rest.split_once(" in ") else { continue };
+        let (function, place) = named.rsplit_once(' ').unwrap_or((named, ""));
+        let (file, line) = place_of(place).unwrap_or_default();
+        out.push(Frame { function: without_hash(function), file, line });
+        if out.len() == MAX_FRAMES {
+            break;
+        }
+    }
+    out
+}
+
+/// A number and a function on one line, and ` at file:line:column` on the next.
+fn rust_frames(lines: &[&str]) -> Vec<Frame> {
+    let Some(at) = lines.iter().position(|l| l.trim() == "stack backtrace:") else { return Vec::new() };
+    let mut out: Vec<Frame> = Vec::new();
+    for line in &lines[at + 1..] {
+        let line = line.trim();
+        if let Some(place) = line.strip_prefix("at ") {
+            if let (Some(frame), Some((file, line))) = (out.last_mut(), place_of(place)) {
+                (frame.file, frame.line) = (file.trim_start_matches("./").to_string(), line);
+            }
+        } else if let Some((_, function)) = line.split_once(": ").filter(|(n, _)| n.parse::<u32>().is_ok()) {
+            if out.len() == MAX_FRAMES {
+                break;
+            }
+            let function = function.split_once(" - ").filter(|(a, _)| a.starts_with("0x")).map_or(function, |(_, f)| f);
+            out.push(Frame { function: without_hash(function), ..Default::default() });
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn without_hash(function: &str) -> String {
+    let hash = |h: &str| h.len() == 17 && h.starts_with('h') && h[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    match function.rsplit_once("::") {
+        Some((name, last)) if hash(last) => name.to_string(),
+        _ => function.to_string(),
+    }
+}
+
+/// The function with its arguments on one line, and the file on the next, which begins with a tab.
+fn go_frames(lines: &[&str]) -> Vec<Frame> {
+    let Some(at) = lines.iter().position(|l| l.starts_with("goroutine ")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut function = None;
+    for line in &lines[at + 1..] {
+        if line.trim().is_empty() {
+            break;
+        }
+        match line.strip_prefix('\t') {
+            None => {
+                let name = line.strip_prefix("created by ").map(|n| n.split(" in goroutine").next().unwrap_or(n));
+                function = Some(name.unwrap_or_else(|| without_arguments(line)).to_string());
+            }
+            Some(place) => {
+                let place = place.split(" +0x").next().unwrap_or(place);
+                if let (Some(function), Some((file, line))) = (function.take(), place_of(place)) {
+                    out.push(Frame { function, file, line });
+                }
+            }
+        }
+        if out.len() == MAX_FRAMES {
+            break;
+        }
+    }
+    out
+}
+
+/// `pkg.(*T).Read(0xc000, {0x1, 0x2})` without the last pair of parentheses.
+fn without_arguments(call: &str) -> &str {
+    let mut depth = 0;
+    for (at, c) in call.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &call[..at];
+                }
+            }
+            _ if depth == 0 => return call,
+            _ => {}
+        }
+    }
+    call
+}
+
+/// A summary without what differs from one input to the next.
+fn general(summary: &str) -> String {
+    let mut out = String::new();
+    let mut in_number = false;
+    for word in summary.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+        let number = word.starts_with(|c: char| c.is_ascii_digit());
+        if number {
+            if !in_number {
+                out.push('#');
+            }
+            out.extend(word.chars().last().filter(|c| !c.is_ascii_alphanumeric()));
+        } else {
+            out.push_str(word);
+        }
+        in_number = number && word.ends_with(|c: char| c.is_ascii_alphanumeric());
+    }
+    out
+}
+
+impl Failure {
+    /// The frames in code of the project, which `is_project` tells by the file.
+    pub fn own<'a>(&'a self, is_project: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a Frame> {
+        self.frames.iter().filter(move |f| is_project(&f.file))
+    }
+
+    /// What is the same for two inputs that fail for one reason: the kind, and the innermost functions
+    /// of the project. Without any the summary stands in, and it always does for a difference.
+    pub fn signature(&self, is_project: impl Fn(&str) -> bool) -> String {
+        let mut named: Vec<String> = Vec::new();
+        for frame in self.own(is_project) {
+            let name = if frame.function.is_empty() {
+                format!("{}:{}", frame.file, frame.line.unwrap_or_default())
+            } else {
+                frame.function.clone()
+            };
+            // A function that calls itself is named once, however deep it got.
+            if !named.contains(&name) {
+                named.push(name);
+            }
+            if named.len() == TELLING {
+                break;
+            }
+        }
+        let class = general(&self.summary);
+        let class = class.split(": \"").next().unwrap_or(&class);
+        format!("{}|{}|{}", self.kind.name(), if named.is_empty() || self.frames.is_empty() { class } else { short(class) }, named.join("|"))
+    }
+
+    /// The weakness that fits the failure best.
+    pub fn cwe(&self) -> &'static str {
+        let what = self.summary.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| what.contains(w));
+        match self.kind {
+            Kind::Hang => return "CWE-835",
+            Kind::LostResult => return "CWE-755",
+            Kind::Difference => return "CWE-436",
+            Kind::Check => return "CWE-20",
+            _ => {}
+        }
+        if has(&["stack overflow", "stack-overflow"]) {
+            "CWE-674"
+        } else if self.kind == Kind::Memory || has(&["makeslice", "capacity overflow", "cap out of range"]) {
+            "CWE-789"
+        } else if has(&["use-after"]) {
+            "CWE-416"
+        } else if has(&["double-free", "attempting double"]) {
+            "CWE-415"
+        } else if has(&["overflow, write", "underflow, write"]) {
+            "CWE-787"
+        } else if has(&["buffer-overflow", "buffer-underflow"]) {
+            "CWE-125"
+        } else if has(&["divide by zero", "division by zero", "divisor of zero"]) {
+            "CWE-369"
+        } else if has(&["nil pointer", "null pointer", "near zero"]) {
+            "CWE-476"
+        } else if has(&["out of range", "out of bounds", "slice index", "range end index", "range start index"]) {
+            "CWE-129"
+        } else if has(&["overflow"]) {
+            "CWE-190"
+        } else if has(&["assert", "abrt"]) {
+            "CWE-617"
+        } else if matches!(self.kind, Kind::Panic) {
+            "CWE-248"
+        } else {
+            "CWE-119"
+        }
+    }
+
+    /// Whether memory was read or written where it must not be.
+    pub fn corrupts_memory(&self) -> bool {
+        matches!(self.cwe(), "CWE-416" | "CWE-415" | "CWE-787")
+    }
+}
+
+/// The first words of a summary, which name the class of the failure where the place is known too.
+fn short(class: &str) -> &str {
+    let end = class.char_indices().filter(|(_, c)| matches!(c, ' ' | ',')).nth(3).map_or(class.len(), |(at, _)| at);
+    &class[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXIT: Ended = Ended { exit: Some(2), signal: None };
+
+    fn own(file: &str) -> bool {
+        file.starts_with("/work/src/")
+    }
+
+    #[test]
+    fn a_panic_of_go() {
+        let text = "panic: runtime error: index out of range [-1]\n\ngoroutine 1 [running]:\n\
+                    github.com/k/rpmdb/pkg.(*PackageInfo).InstalledFileNames(0xc0001, {0x1, 0x2})\n\
+                    \t/work/src/pkg/package.go:347 +0x1d4\nmain.main()\n\t/work/src/chennaifuzz/main.go:20 +0x85\nexit status 2\n";
+        let failure = read(text, EXIT).unwrap();
+        assert_eq!((failure.kind, failure.cwe()), (Kind::Panic, "CWE-129"));
+        assert_eq!(failure.frames[0].function, "github.com/k/rpmdb/pkg.(*PackageInfo).InstalledFileNames");
+        assert_eq!((failure.frames[0].file.as_str(), failure.frames[0].line), ("/work/src/pkg/package.go", Some(347)));
+        // Another index is the same failure, and another function is not.
+        let other = read(&text.replace("[-1]", "[77] with length 3"), EXIT).unwrap();
+        assert_eq!(failure.signature(own), other.signature(own));
+        let other = read(&text.replace("InstalledFileNames", "Files"), EXIT).unwrap();
+        assert_ne!(failure.signature(own), other.signature(own));
+    }
+
+    #[test]
+    fn a_panic_of_rust_in_another_thread_counts_though_the_program_ends_well() {
+        let text = "\nthread '<unnamed>' (12) panicked at src/lib.rs:7:5:\nindex out of bounds: the len is 3 but the index is 9\n\
+                    stack backtrace:\n   0: __rustc::rust_begin_unwind\n             at /rustc/abc/library/std/src/panicking.rs:689:5\n\
+                    \x20  1: demo::parse::h0123456789abcdef\n             at /work/src/src/lib.rs:7:5\n\
+                    \x20  2: chennai_harness::main\n             at ./main.rs:3:1\nnote: Some details are omitted\n";
+        let failure = read(text, Ended { exit: Some(0), signal: None }).unwrap();
+        assert_eq!((failure.kind, failure.cwe()), (Kind::Panic, "CWE-129"));
+        assert_eq!(failure.frames[0], Frame { function: "demo::parse".into(), file: "/work/src/src/lib.rs".into(), line: Some(7) });
+    }
+
+    #[test]
+    fn reports_of_sanitizers() {
+        let text = "=================================================================\n\
+                    ==9==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602 at pc 0x1 bp 0x2 sp 0x3\n\
+                    WRITE of size 4 at 0x602 thread T0\n    #0 0x1 in memcpy (/usr/lib/libasan.so+0x1)\n\
+                    \x20   #1 0x55 in parse /work/src/a.c:12:3\n    #2 0x56 in main /work/harness/h.c:9\n\n\
+                    0x602 is located 0 bytes after 4-byte region\nallocated by thread T0 here:\n    #0 0x1 in malloc (/x)\n";
+        let failure = read(text, Ended { exit: Some(1), signal: None }).unwrap();
+        assert_eq!((failure.kind, failure.cwe(), failure.corrupts_memory()), (Kind::Sanitizer, "CWE-787", true));
+        assert_eq!(failure.summary, "AddressSanitizer: heap-buffer-overflow, WRITE of size 4");
+        assert_eq!(failure.frames.len(), 3);
+        assert_eq!(failure.own(own).next().unwrap().line, Some(12));
+
+        let text = "/work/src/a.c:4:9: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented\n\
+                    \x20   #0 0x1 in total /work/src/a.c:4\n";
+        let failure = read(text, Ended { exit: Some(1), signal: None }).unwrap();
+        assert_eq!((failure.kind, failure.cwe()), (Kind::Sanitizer, "CWE-190"));
+    }
+
+    #[test]
+    fn an_error_with_a_status_of_its_own_is_no_failure() {
+        for exit in [0, 1, 2, 3, 101] {
+            assert_eq!(read("error: bad header at 12\n", Ended { exit: Some(exit), signal: None }), None, "{exit}");
+        }
+        assert_eq!(read("panic: this is only text\n", EXIT), None);
+        assert_eq!(read("", Ended { exit: None, signal: Some(15) }), None);
+    }
+
+    #[test]
+    fn a_signal_is_a_crash_and_kill_means_memory() {
+        let of = |exit, signal| read("", Ended { exit, signal }).unwrap();
+        assert_eq!(of(None, Some(11)).summary, "ended by SIGSEGV");
+        assert_eq!(of(Some(139), None).kind, Kind::Crash);
+        assert_eq!(of(None, Some(9)).kind, Kind::Memory);
+    }
+
+    #[test]
+    fn recursion_is_one_failure_at_every_depth() {
+        let text = |first: &str| {
+            format!(
+                "runtime: goroutine stack exceeds 1000000000-byte limit\nfatal error: stack overflow\n\ngoroutine 1 [running]:\n\
+                 {first}m.walk(0x1)\n\t/work/src/a.go:9 +0x1\nm.walk(0x1)\n\t/work/src/a.go:9 +0x1\nm.Parse(0x1)\n\t/work/src/a.go:3 +0x1\n"
+            )
+        };
+        let one = read(&text(""), EXIT).unwrap();
+        assert_eq!(one.cwe(), "CWE-674");
+        assert_eq!(one.signature(own), read(&text("m.walk(0x1)\n\t/work/src/a.go:9 +0x1\n"), EXIT).unwrap().signature(own));
+    }
+
+    #[test]
+    fn a_failed_check_of_a_fuzz_test() {
+        let text = "--- FAIL: FuzzParse (0.00s)\n    --- FAIL: FuzzParse/i-3 (0.00s)\n        a_test.go:14: lost a record\nFAIL\n";
+        let failure = read(text, Ended { exit: Some(1), signal: None }).unwrap();
+        assert_eq!((failure.kind, failure.summary.as_str()), (Kind::Check, "lost a record"));
+        assert_eq!(failure.frames[0].line, Some(14));
+    }
+
+    #[test]
+    fn hostile_text_is_read_without_trouble() {
+        for text in ["#", "# in", "    #1 0x in ", "panic: \ngoroutine ", "thread ' panicked at ", "ERROR: AddressSanitizer: ",
+                     "ERROR: AddressSanitizer: é\nREAD of size é", ": runtime error: ", "goroutine \n\t\n)(", "a::héééééééé"] {
+            let _ = read(text, EXIT).map(|f| (f.signature(|_| true), f.cwe()));
+        }
+    }
+}

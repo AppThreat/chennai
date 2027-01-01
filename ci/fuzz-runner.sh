@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Build the program that `chennai fuzz` runs inside its containers, for both processors that Linux
+# containers have. It is static, so it runs in every image, and needs no C compiler: Rust brings the
+# linker and the C library. The result goes to fuzz-runner/dist, where the build of tui/ finds it.
+set -euo pipefail
+
+cd "$(dirname "$0")/../fuzz-runner"
+mkdir -p dist
+for processor in x86_64 aarch64; do
+  target="$processor-unknown-linux-musl"
+  rustup target add "$target" > /dev/null
+  variable="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER"
+  env "$variable=rust-lld" cargo build --release --locked --target "$target"
+  cp "target/$target/release/chennai-fuzz-runner" "dist/chennai-fuzz-runner-$processor"
+done
+ls -l dist
