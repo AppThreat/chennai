@@ -1,0 +1,43 @@
+tui/src/scan/parts.rs
+  s_82116b7ae85d2f::t_f18335a4715ccd 39-44
+tui/src/scan/surface.rs
+  s_82116b7ae85d2f::t_f18335a4715ccd 33-49,63,90,124-128,133-142,152,155,157,188,230
+docs/project-files.md
+  s_82116b7ae85d2f::t_7e9e9bde41be84 107-109
+tui/src/cli/commands.rs
+  s_82116b7ae85d2f::t_bb68e00a2c9c8b 230
+  s_82116b7ae85d2f::t_b96961e007e56b 231
+tui/src/session/plan.rs
+  s_82116b7ae85d2f::t_7e9e9bde41be84 1055,1261,1287,1307
+tui/src/scan/run.rs
+  s_82116b7ae85d2f::t_f18335a4715ccd 43-46,49-51,146-147,201,247-252,307-310
+  s_82116b7ae85d2f::t_d59780e37d9770 311-314,712-714
+tui/src/scan/files.rs
+  s_82116b7ae85d2f::t_f18335a4715ccd 46-51
+tui/src/bom/atom_cache.rs
+  s_82116b7ae85d2f::t_5fec19df5b1a09 19-21,100-108,168,208-211
+tui/src/bom/atom_gen.rs
+  s_82116b7ae85d2f::t_01cc71595129aa 236-250,261,286-290,307-310
+tui/src/scan/facts.rs
+  s_82116b7ae85d2f::t_bf550fc1c59e91 722-753
+tui/src/scan/mod.rs
+  s_82116b7ae85d2f::t_0b0b7f5b8c64e2 14
+tui/src/session/layout.rs
+  s_82116b7ae85d2f::t_e9916dffae5882 196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bb01a727f864d0a98141c38b709dec6e6190f81f",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
