@@ -1,0 +1,199 @@
+tui/src/fuzz/existing.rs
+  s_82116b7ae85d2f::t_b6e7dee1118553 96-152
+  s_82116b7ae85d2f::t_f558ff49156fea 1-95
+tui/tests-data/fuzz/rust/sound/.chennai/fuzz/files/harness/main.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-14
+tui/src/agent/finding.rs
+  s_82116b7ae85d2f::t_43715b6628482b 60-61
+tui/src/agent/patch/mod.rs
+  s_82116b7ae85d2f::t_f558ff49156fea 27-28
+tui/tests-data/fuzz/rust/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+tui/src/cli/fuzz.rs
+  s_82116b7ae85d2f::t_e6bd0353576028 1-268,270-273,275-484
+  s_82116b7ae85d2f::t_109258038c17b5 269
+  s_82116b7ae85d2f::t_43715b6628482b 274
+tui/tests-data/fuzz/rust/planted/Cargo.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-6
+tui/tests-data/fuzz/go/planted/.chennai/fuzz/files/harness/main.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-26
+tui/tests-data/fuzz/rust/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+tui/src/fuzz/templates.rs
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 1-516
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_57cbbdf2909819 1,3-379
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 2
+tui/src/main.rs
+  s_82116b7ae85d2f::t_e6bd0353576028 230
+gui/src/views/detail.rs
+  s_82116b7ae85d2f::t_ed68933e74b86c 16
+  s_82116b7ae85d2f::t_109258038c17b5 94
+tui/src/agent/explain.rs
+  s_82116b7ae85d2f::t_109258038c17b5 293-297
+fuzz-runner/src/failure.rs
+  s_82116b7ae85d2f::t_0171f0cb1d1ea2 356-361
+tui/tests-data/fuzz/go/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+tui/src/lib.rs
+  s_82116b7ae85d2f::t_f4fce9823c877a 30
+tui/src/findings/kept.rs
+  s_82116b7ae85d2f::t_43715b6628482b 24-32,163
+  s_82116b7ae85d2f::t_109258038c17b5 33-40
+tui/tests-data/fuzz/go/sound/pkgdb.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-95
+tui/tests-data/fuzz/c/sound/.chennai/fuzz/files/harness/main.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-28
+tui/src/cli/commands.rs
+  s_82116b7ae85d2f::t_e6bd0353576028 317
+gui/src/views/findings.rs
+  s_82116b7ae85d2f::t_109258038c17b5 89
+  s_82116b7ae85d2f::t_ed68933e74b86c 10
+tui/tests-data/fuzz/c/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+tui/tests-data/fuzz/c/sound/pkgdb.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-71
+tui/src/fuzz/run.rs
+  s_82116b7ae85d2f::t_0171f0cb1d1ea2 627
+  s_82116b7ae85d2f::t_57cbbdf2909819 1,3-626,628-939
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 2
+tui/tests-data/fuzz/rust/sound/.chennai/fuzz/files/harness/Cargo.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-13
+tui/tests-data/fuzz/rust/planted/src/lib.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-64
+tui/src/cli/mod.rs
+  s_82116b7ae85d2f::t_e6bd0353576028 7
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 2
+  s_82116b7ae85d2f::t_07d4d3c1dd06b3 212
+  s_82116b7ae85d2f::t_0171f0cb1d1ea2 1,3-211,213-267
+tui/Cargo.toml
+  s_82116b7ae85d2f::t_f4fce9823c877a 51-52
+tui/tests-data/fuzz/rust/sound/Cargo.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-6
+tui/src/fuzz/prepare.rs
+  s_82116b7ae85d2f::t_35c21c274919ab 1,3-258,261
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 2
+  s_82116b7ae85d2f::t_40bf2be4c8e977 259-260,262-268
+tui/src/fuzz/finding.rs
+  s_82116b7ae85d2f::t_43715b6628482b 1-17,20-44,46-53,55-56,58-166
+  s_82116b7ae85d2f::t_07d4d3c1dd06b3 18-19,45,54,57
+tui/tests-data/fuzz/go/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+ci/fuzz-runner.sh
+  s_82116b7ae85d2f::t_f558ff49156fea 16-17
+tui/src/fuzz/targets.rs
+  s_82116b7ae85d2f::t_f558ff49156fea 1-377,379-429
+  s_82116b7ae85d2f::t_b6e7dee1118553 378
+tui/tests-data/fuzz/c/planted/.chennai/fuzz/files/generator/main.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-90
+tui/src/fuzz/tests.rs
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 1
+tui/src/fuzz/deps.rs
+  s_82116b7ae85d2f::t_f4fce9823c877a 1-174
+tui/src/agent/markdown.rs
+  s_82116b7ae85d2f::t_43715b6628482b 301-303
+tui/tests-data/fuzz/rust/sound/src/lib.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-71
+tui/tests-data/fuzz/rust/planted/.chennai/fuzz/files/generator/main.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-79
+tui/tests-data/fuzz/c/planted/pkgdb.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-67
+tui/tests-data/fuzz/c/sound/.chennai/fuzz/files/harness/harness.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-13
+tui/tests-data/fuzz/README.md
+  s_82116b7ae85d2f::t_9eddb219288087 1-11
+tui/tests-data/fuzz/rust/planted/.chennai/fuzz/files/harness/main.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-14
+tui/tests-data/fuzz/go/planted/go.mod
+  s_82116b7ae85d2f::t_9eddb219288087 1-3
+tui/src/findings/round.rs
+  s_82116b7ae85d2f::t_ed68933e74b86c 5
+  s_82116b7ae85d2f::t_109258038c17b5 132-133
+tui/tests-data/fuzz/c/sound/.chennai/fuzz/files/generator/main.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-90
+tui/tests-data/fuzz/go/planted/pkgdb.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-87
+tui/src/agent/patch/workspace.rs
+  s_82116b7ae85d2f::t_f558ff49156fea 25-29,31-34
+tui/tests-data/fuzz/c/planted/.chennai/fuzz/files/harness/main.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-28
+tui/src/agent/record.rs
+  s_82116b7ae85d2f::t_43715b6628482b 140-141,150
+tui/agents/roles/fuzz-writer.md
+  s_82116b7ae85d2f::t_35c21c274919ab 1-46
+tui/src/cli/args.rs
+  s_82116b7ae85d2f::t_e6bd0353576028 565-572,1183-1386
+tui/src/fuzz/container.rs
+  s_82116b7ae85d2f::t_f4fce9823c877a 1-35,38-119,121-124,131,133-309
+  s_82116b7ae85d2f::t_b6e7dee1118553 36-37,120,125-130,132
+tui/build.rs
+  s_82116b7ae85d2f::t_f558ff49156fea 75-78
+  s_82116b7ae85d2f::t_f4fce9823c877a 32,69-74,79-86
+  s_82116b7ae85d2f::t_1f341e23f808f7 87
+tui/src/ui/findings.rs
+  s_82116b7ae85d2f::t_109258038c17b5 416
+tui/tests-data/fuzz/c/planted/.chennai/fuzz/files/harness/harness.c
+  s_82116b7ae85d2f::t_9eddb219288087 1-13
+tui/src/findings.rs
+  s_82116b7ae85d2f::t_109258038c17b5 21
+fuzz-runner/src/run.rs
+  s_82116b7ae85d2f::t_b6e7dee1118553 61-62,91,375,416-418
+  s_82116b7ae85d2f::t_0171f0cb1d1ea2 27,284,354-357,496,526-529
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 478-489,542
+tui/src/agent/proof.rs
+  s_82116b7ae85d2f::t_43715b6628482b 42-43
+docs/schema/chennai.audit.v2.schema.json
+  s_82116b7ae85d2f::t_43715b6628482b 466-467,614-615,1128-1129
+tui/tests-data/fuzz/rust/planted/.chennai/fuzz/files/harness/Cargo.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-13
+tui/src/fuzz/spec.rs
+  s_82116b7ae85d2f::t_df6d7338ea9b41 1-76,80-232
+  s_82116b7ae85d2f::t_9fcb2e8c999fff 77-79
+tui/src/fuzz/store.rs
+  s_82116b7ae85d2f::t_df6d7338ea9b41 1-300
+tui/src/fuzz/runner.rs
+  s_82116b7ae85d2f::t_f4fce9823c877a 1-138
+tui/src/agent/container.rs
+  s_82116b7ae85d2f::t_35c21c274919ab 135
+tui/tests-data/fuzz/rust/sound/.chennai/fuzz/files/generator/main.rs
+  s_82116b7ae85d2f::t_9eddb219288087 1-79
+tui/src/fuzz/mod.rs
+  s_82116b7ae85d2f::t_df6d7338ea9b41 1-15,17-131,134,147-260
+  s_82116b7ae85d2f::t_43715b6628482b 16
+  s_82116b7ae85d2f::t_07d4d3c1dd06b3 132-133,135-146
+tui/tests-data/fuzz/c/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_9eddb219288087 1-34
+tui/tests-data/fuzz/c/sound/pkgdb.h
+  s_82116b7ae85d2f::t_9eddb219288087 1-11
+tui/tests-data/fuzz/go/planted/.chennai/fuzz/files/generator/main.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-87
+tui/tests-data/fuzz/c/planted/pkgdb.h
+  s_82116b7ae85d2f::t_9eddb219288087 1-11
+tui/tests-data/fuzz/go/sound/.chennai/fuzz/files/generator/main.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-87
+tui/tests-data/fuzz/go/sound/go.mod
+  s_82116b7ae85d2f::t_9eddb219288087 1-3
+tui/src/findings/markdown.rs
+  s_82116b7ae85d2f::t_109258038c17b5 17
+tui/tests-data/fuzz/go/sound/.chennai/fuzz/files/harness/main.go
+  s_82116b7ae85d2f::t_9eddb219288087 1-26
+tui/Cargo.lock
+  s_82116b7ae85d2f::t_f7c37433de57e6 299,328-334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b649e5b87c4ab03fa8b9e907128060793c865b9b",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
