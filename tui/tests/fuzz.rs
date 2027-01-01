@@ -1,7 +1,8 @@
 //! `chennai fuzz` on the samples in `tests-data/fuzz`, and on targets that do harm.
 //!
-//! `cargo test --test fuzz -- --ignored` needs docker or podman with the images `golang`, `rust` and
-//! `gcc`, which it does not pull. The tests without that run everywhere.
+//! `cargo test --test fuzz -- --ignored --test-threads=2` needs docker or podman with the images
+//! `golang`, `rust` and `gcc`, which it does not pull. More at once leave each too little time. The
+//! tests without that run everywhere.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

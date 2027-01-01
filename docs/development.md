@@ -32,8 +32,10 @@ bash ci/fuzz-runner.sh
 `ci/fuzz-runner.sh` adds two Rust targets with `rustup` and puts the two programs into `fuzz-runner/dist`, from where the build of `tui` takes them into chennai. Without them chennai builds, and `chennai fuzz run` says that they are missing. The tests that fuzz samples with planted defects in containers are ignored by default, because they need docker and the images `golang`, `rust` and `gcc`:
 
 ```
-(cd tui && cargo test --test fuzz -- --include-ignored)
+(cd tui && cargo test --test fuzz -- --include-ignored --test-threads=2)
 ```
+
+Each test fuzzes for a few seconds, which is too little when all of them share the processors.
 
 ## Native image metadata
 
