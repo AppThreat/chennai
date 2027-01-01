@@ -13,7 +13,10 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 3. Show the person the change you intend and why, and edit after a yes. Change nothing that the fix does not need.
 4. Add a test that fails without the fix. Ask before you run the project's tests: they run project code.
 5. Check that the path is gone. The old analysis still describes the old code, so it has to be made again: with the person's consent, move the old analysis files aside, run `chennai analyze`, open the project and report the same claim. The answer should be "refuted". A fix that validates the value can leave the flow in place; then say that the flow remains and which check stops it.
-6. Give the change to the `patch-reviewer` agent, with the finding id and the diff.
+6. For a finding of a fuzz run, the small input becomes the test. Run the target again with the fix, when the person allows it: every run tries the inputs that failed before, and says which do not fail any more.
+7. Give the change to the `patch-reviewer` agent, with the finding id and the diff.
+
+`chennai patch <finding id> <project> --allow-fuzz` is for a finding of a fuzz run: it tries the fix with the input, with all earlier ones and with a short new run.
 
 `chennai patch <finding id> <project>` is the standalone form: it writes and checks patch files without editing the project, with its own model and key. Start it only when the person asks for it.
 

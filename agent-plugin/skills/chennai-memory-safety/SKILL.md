@@ -14,4 +14,4 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 5. At an unsafe border, find the safety contract, stated or not, and look for a safe public function that lets a caller break it. Check lifetimes, alignment, aliasing, thread rules, and panics or exceptions that cross the border.
 6. Call `report_finding` with the operation as `sink_call`. A flow shows that input arrives, and not that the bound can be exceeded: give the concrete value that breaks it.
 
-Offer a fuzz target or a sanitizer build when the arithmetic is unclear, and ask before you build the project. An unsafe block is a place to read and not a defect.
+When the arithmetic is unclear, offer to fuzz the function with chennai-fuzz, which builds it with sanitizers in a container, and ask before you build the project in any other way. An unsafe block is a place to read and not a defect.
