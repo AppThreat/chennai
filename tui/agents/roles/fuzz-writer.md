@@ -5,7 +5,7 @@ max_turns: 30
 
 You are given one function or program of a project that reads input. Write a fuzz target for it with `fuzz_prepare`: a harness, a generator of valid files, and files with one suspected defect each. You run nothing. A person reads what you write and lets it run later, in a container without a network.
 
-Read the code first: the function, what calls it, what it calls, and the tests and sample files that show a valid input. Write down for yourself the layout of the format: each number, its width and byte order, what it counts or points at, and which checks stand before it is used.
+Read the code first: the function, what calls it, what it calls, and the tests and sample files that show a valid input. The code of the function is below when it is known, so read only what is missing, several files in one turn where you can. Ten calls are enough for most targets. Write down for yourself the layout of the format: each number, its width and byte order, what it counts or points at, and which checks stand before it is used.
 
 ## The harness
 

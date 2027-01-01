@@ -250,6 +250,42 @@ pub struct Asked<'a> {
     pub replace: bool,
 }
 
+/// The most of the code of the function that the model is given, in lines and bytes.
+const MOST_LINES: usize = 260;
+const MOST_CODE: usize = 20 * 1024;
+
+/// The code from the first line of the function on, with its comment and the numbers of the lines. A model
+/// that has to ask for it takes many turns to page through a long file.
+fn code_of(project: &Path, known: &Target) -> String {
+    let Ok(bytes) = store::read_back(&project.join(&known.file), 8 << 20) else { return String::new() };
+    let text = String::from_utf8_lossy(&bytes);
+    let first = (known.line.unwrap_or(1) as usize).saturating_sub(16);
+    let mut out = String::new();
+    for (number, line) in text.lines().enumerate().skip(first).take(MOST_LINES) {
+        if out.len() + line.len() > MOST_CODE {
+            break;
+        }
+        out.push_str(&format!("{} {line}\n", number + 1));
+    }
+    out
+}
+
+/// How many calls that only read a model may make before it is reminded to write, and before it has to.
+const ENOUGH: u32 = 14;
+const MOST_READS: u32 = 28;
+
+/// What is added to the answer to a call that reads, and whether it is refused.
+fn reading(calls: u32) -> (Option<String>, bool) {
+    match calls {
+        0..ENOUGH => (None, false),
+        ENOUGH..MOST_READS => (
+            Some(format!("\n\n[chennai] You made {calls} calls that read. Write the target with {ANSWER} now: what is wrong with it can be corrected after that. No more than {MOST_READS} are answered.")),
+            false,
+        ),
+        _ => (Some(format!("not read: you made {MOST_READS} calls that read. Call {ANSWER} with what you know")), true),
+    }
+}
+
 /// What the model is told.
 fn objective(project: &Path, asked: &Asked<'_>) -> String {
     let Asked { name, text: asked, known, facts, repair, .. } = *asked;
@@ -265,6 +301,10 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
         None => out.push_str(&format!("A person describes the target in their own words: {asked}\nName it `{name}`.\n")),
     }
     if let Some(target) = known {
+        let code = code_of(project, target);
+        if !code.is_empty() {
+            out.push_str(&format!("\nIts code, and what follows it in the file:\n{}\n", quoted(&code)));
+        }
         let samples = templates::samples(project, &target.function);
         if !samples.is_empty() {
             out.push_str(&format!("\nTests of the project give it these files, which `seed_files` can name: {}\n", quoted(&samples.join(", "))));
@@ -308,11 +348,19 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     definitions.extend(tools::session_tool_definitions(ctx).into_iter().filter(|t| t["name"] == "atom_package_uses" || t["name"] == "bom_query"));
     definitions.push(write_tool());
     let mut outcome: Option<Prepared> = None;
+    let mut reads = 0;
     let mut dispatch = |call_id: &str, tool: &str, input: &Value| -> (ToolExecResult, bool) {
         if tool != ANSWER {
             let what = input.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or_default();
             tell(&format!("the model uses {} {}", crate::agent::markdown::visible(tool), crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(what), 100))));
-            return (dispatch_read_only(ctx, &definitions, call_id, tool, input), false);
+            reads += 1;
+            let (note, refused) = reading(reads);
+            if refused {
+                return (ToolExecResult { call_id: call_id.into(), content: note.unwrap_or_default(), is_error: true }, false);
+            }
+            let mut result = dispatch_read_only(ctx, &definitions, call_id, tool, input);
+            result.content.push_str(&note.unwrap_or_default());
+            return (result, false);
         }
         let written = from_call(project, input, name, known).and_then(|(spec, files)| save(project, &spec, &files, Writer::Model, replace));
         let (content, is_error) = match written {
@@ -379,6 +427,21 @@ mod tests {
         let wrong = from_call(dir.path(), &call("rust", &files[1..], ""), "a", None).unwrap_err();
         assert!(wrong.contains("harness/Cargo.toml"), "{wrong}");
         assert!(from_call(dir.path(), &call("javascript", &[("target.toml", "")], ""), "a", None).is_err());
+    }
+
+    #[test]
+    fn a_model_gets_the_code_and_cannot_read_for_ever() {
+        let dir = tempfile::tempdir().unwrap();
+        let text: String = (1..=900).map(|n| if n == 400 { "export function parse(text) {\n".into() } else { format!("// line {n}\n") }).collect();
+        std::fs::write(dir.path().join("a.js"), text).unwrap();
+        let target = Target { name: "parse".into(), function: "parse".into(), file: "a.js".into(), line: Some(400), language: Language::Javascript, ..Default::default() };
+        let told = objective(dir.path(), &Asked { name: "parse", known: Some(&target), ..Default::default() });
+        assert!(told.contains("400 export function parse(text) {\n401 // line 401"), "{told}");
+        assert!(told.contains("385 // line 385") && !told.contains("\n384 ") && !told.contains("\n700 "), "{told}");
+
+        assert_eq!(reading(1), (None, false));
+        assert!(reading(ENOUGH).0.unwrap().contains(ANSWER) && !reading(ENOUGH).1);
+        assert!(reading(MOST_READS).1);
     }
 
     #[test]
