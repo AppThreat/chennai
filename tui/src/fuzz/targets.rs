@@ -7,6 +7,7 @@
 use super::spec::Language;
 use super::{existing, store};
 use crate::agent::patch::project_files;
+use crate::agent::seal;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,7 +386,21 @@ pub fn reach(project: &Path, engine: Option<&str>) -> Result<Reach, String> {
     for entry in &surface.entries {
         out.insert((entry.file.clone(), bare(&entry.function)), "untrusted input enters here".into());
     }
+    let listed: Vec<(&str, &str, &str)> = out.iter().map(|((file, function), how)| (file.as_str(), function.as_str(), how.as_str())).collect();
+    // For the interfaces, which do not analyze only to list targets. Without it they say that it is not known.
+    if let Ok(text) = serde_json::to_string(&listed)
+        && store::make(&store::folder(project)).is_ok()
+    {
+        seal::write(&store::folder(project).join(store::REACH), &text).ok();
+    }
     Ok(out)
+}
+
+/// What [`reach`] found when it was last asked.
+pub fn known_reach(project: &Path) -> Reach {
+    let text = seal::read(&store::folder(project).join(store::REACH)).unwrap_or_default();
+    let listed: Vec<(String, String, String)> = serde_json::from_str(&text).unwrap_or_default();
+    listed.into_iter().map(|(file, function, how)| ((file, function), how)).collect()
 }
 
 #[cfg(test)]

@@ -391,6 +391,8 @@ pub struct AgentCtx {
     /// `CHENNAI_TOKEN_BUDGET`. The orchestrator only raises a notice when it is exceeded
     /// (default 256,000); `audit` shares it between its stages (default 2,000,000).
     pub token_budget: u64,
+    /// Let the model write and run fuzz targets. Only `--allow-fuzz` sets it.
+    pub fuzz: bool,
 }
 
 /// The execution resources a tool needs, independent of any LLM provider.
@@ -409,6 +411,8 @@ pub struct ToolEnv<'a> {
     pub process_note: Option<&'a Arc<Mutex<ProcessNote>>>,
     /// Holds the BOM evidence, so that it is read once in a run.
     pub run: Option<&'a Arc<Mutex<record::RunRecord>>>,
+    /// The person allowed fuzz runs.
+    pub fuzz: bool,
 }
 
 impl ToolEnv<'_> {
@@ -462,6 +466,7 @@ impl AgentCtx {
             max_subagents: config.max_subagents,
             turn_budget: config.turn_budget,
             token_budget: config.token_budget,
+            fuzz: config.allow_fuzz,
         }
     }
 
@@ -496,6 +501,7 @@ impl AgentCtx {
             max_subagents: 0,
             turn_budget: 0,
             token_budget: 0,
+            fuzz: false,
         }
     }
 
@@ -510,6 +516,7 @@ impl AgentCtx {
             findings: Some(&self.findings),
             process_note: Some(&self.process_note),
             run: Some(&self.run),
+            fuzz: self.fuzz,
         }
     }
 }
@@ -871,6 +878,10 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
             backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
         }
         "atom_package_uses" => wrap_result(call_id, package_uses(env, input)),
+        name if crate::fuzz::client::is_tool(name) => {
+            let project = std::path::PathBuf::from(source_root_path(env));
+            wrap_result(call_id, crate::fuzz::client::call(&project, env.fuzz, name, input, env.findings.map(|f| &**f)))
+        }
         "bom_query" => bom_query_dispatch(env, call_id, input),
         "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
@@ -2326,6 +2337,7 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         };
         let result = dispatch_tool(&ctx.tool_env(), "id1", "nonexistent_tool", &serde_json::json!({}));
         assert!(result.is_error);
@@ -2344,6 +2356,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         let result = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({"action": "get"}));
         assert!(!result.is_error);
@@ -2362,6 +2375,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         let append = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2386,6 +2400,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2418,6 +2433,7 @@ mod tests {
             findings: None,
             process_note: None,
             run: None,
+            fuzz: false,
         };
         let ask = |env: &ToolEnv| dispatch_tool(env, "id", "bom_query", &json!({})).content;
         assert!(ask(&env(Some(reports.path()))).contains("okhttp"));
@@ -2449,6 +2465,7 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         };
         let result = dispatch_tool(&ctx.tool_env(), "id1", "bom_query", &serde_json::json!({"query": "express"}));
         assert!(!result.is_error);

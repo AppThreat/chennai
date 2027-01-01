@@ -352,6 +352,22 @@ fn c(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>),
 // Builds
 // ---------------------------------------------------------------------------
 
+/// A script that runs one test of the project, where the target is built otherwise.
+pub fn test_script(spec: &Spec, command: &str) -> String {
+    let directory = format!("/work/src/{}", spec.directory);
+    let prepared = match spec.language {
+        Language::Go => "if [ -f vendor/modules.txt ]; then mode=vendor; else mode=mod; fi\n\
+                         export GOPROXY=file:///work/packages GOSUMDB=off GOFLAGS=\"-mod=$mode -modcacherw\" GOTOOLCHAIN=local\n\
+                         export GOCACHE=/work/cache/go GOMODCACHE=/work/cache/mod GOPATH=/work/cache/path GOTMPDIR=/work/cache\n"
+            .to_string(),
+        Language::Rust => format!(
+            "export CARGO_HOME=/work/cache/cargo CARGO_TARGET_DIR=/work/cache/target CARGO_NET_OFFLINE=true\n{UNPACK_CRATES}\n"
+        ),
+        _ => String::new(),
+    };
+    format!("mkdir -p /work/cache\ncd '{directory}'\n{prepared}cd '{directory}'\n{command}\n")
+}
+
 /// A script for `/bin/sh -e` that builds a target below `/work`. `sources` are the files of the
 /// project.
 pub fn build_script(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> bool) -> String {

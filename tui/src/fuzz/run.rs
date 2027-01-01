@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 const MOST_INPUT: u64 = 16 << 20;
 const MOST_SEEDS: usize = 300;
+/// How many failures of earlier runs are tried again.
+const MOST_EARLIER: usize = 100;
 /// The part of the time that the fuzzer of the image or the project gets, where there is one.
 const NATIVE_PART: f64 = 0.4;
 
@@ -31,6 +33,10 @@ pub struct Options {
     pub no_native: bool,
     /// Files to try as they are, beside the cases.
     pub inputs: Vec<PathBuf>,
+    /// The project whose earlier failures are tried, when a copy of it is fuzzed.
+    pub earlier_of: Option<PathBuf>,
+    /// Run this instead of a build. It has to succeed.
+    pub script: Option<String>,
 }
 
 /// Why there is no run. The command line ends with status 2.
@@ -71,6 +77,8 @@ pub struct Input {
     pub path: PathBuf,
     /// The records that a reader has to report when it says that it succeeded.
     pub records: Option<Vec<String>>,
+    /// How it failed in an earlier run.
+    pub signature: Option<String>,
 }
 
 /// The image for a target: the one that the person named, the one of the target, or an official one
@@ -157,7 +165,7 @@ pub fn build(
     if let Some(why) = container::no_room(&work) {
         return Err(why);
     }
-    let lock = std::fs::File::create(state.join("build.lock")).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::create(state.join(store::LOCK)).map_err(|e| e.to_string())?;
     if lock.try_lock().is_err() {
         return Err(format!("another chennai fuzzes {} right now", spec.name));
     }
@@ -175,6 +183,7 @@ pub fn build(
 
     let mut all = Sha256::new();
     all.update(format!("{image}\0{}\0", target.digest));
+    all.update(options.script.as_deref().unwrap_or_default());
     for name in &sources {
         all.update(format!("{name}\0"));
         all.update(std::fs::read(fresh.join(name)).unwrap_or_default());
@@ -216,7 +225,8 @@ pub fn build(
                 !l.starts_with("//") && !l.ends_with(';') && (l.contains(" main(") || l.contains(" main (") || l.starts_with("main("))
             })
         };
-        write(&work.join("build.sh"), templates::build_script(&spec, &sources, has_main))?;
+        let script = options.script.clone().unwrap_or_else(|| templates::build_script(&spec, &sources, has_main));
+        write(&work.join("build.sh"), script)?;
         tell(&format!("building {} in {image}", spec.name));
         let out = state.join("build.out");
         store::make(&out)?;
@@ -234,6 +244,10 @@ pub fn build(
             Ended::Exit(code) => {
                 let code = code.map_or("a signal".into(), |c| format!("status {c}"));
                 let mut why = format!("the harness was not built ({code}):\n{}", last_lines(&output, 25));
+                // The system ends a process that way when the container has no memory left.
+                if output.contains("Killed") || output.contains("signal: killed") || code == "status 137" {
+                    why.push_str(&format!("\nIt may have needed more memory than the {} MB that --memory gives.", limits.memory_mb));
+                }
                 if !copied.missing.is_empty() {
                     let fetch = if spec.language == Language::Go { "go mod download" } else { "cargo fetch" };
                     let some: Vec<&str> = copied.missing.iter().take(5).map(String::as_str).collect();
@@ -254,7 +268,15 @@ pub fn build(
         write(&work.join("notes"), notes.join("\n"))?;
         write(&built, &key)?;
     }
-    let (seeds, cases) = inputs(&spec, &work, &options.inputs, &given)?;
+    let (seeds, mut cases) = inputs(&spec, &work, &options.inputs, &given)?;
+    if spec.input != "other" {
+        for (name, found, input) in store::earlier(options.earlier_of.as_deref().unwrap_or(project), &spec.name, MOST_EARLIER) {
+            let path = given.join(&name);
+            write(&path, store::read_back(&input, MOST_INPUT)?)?;
+            let records = Some(found.lost).filter(|l| !l.is_empty());
+            cases.push(Input { about: "the input that failed before".into(), name, control: false, path, records, signature: Some(found.signature) });
+        }
+    }
     notes.dedup();
     Ok(Bench {
         project: project.to_path_buf(),
@@ -333,7 +355,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
             let path = folder.join(&name);
             let records = PathBuf::from(format!("{}.records", path.display()));
             let records = records.is_file().then(|| text_at(&records).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect());
-            out.push(Input { about: name.clone(), name, control, path, records });
+            out.push(Input { about: name.clone(), name, control, path, records, signature: None });
         }
         Ok(out)
     };
@@ -360,7 +382,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
         let name = file.file_name().map_or_else(|| "input".into(), |n| n.to_string_lossy().into_owned());
         let path = given.join(format!("more-{number}"));
         write(&path, store::read_back(&crate::shared::places::resolved(file), MOST_INPUT)?)?;
-        cases.push(Input { about: format!("the file {name}"), name, control: false, path, records: None });
+        cases.push(Input { about: format!("the file {name}"), name, control: false, path, records: None, signature: None });
     }
     Ok((seeds, cases))
 }
@@ -624,7 +646,7 @@ fn steps(
     if !begun {
         run.state = State::Checking;
         store::write_run(project, run)?;
-        tell(run, &format!("checking {} and {}", super::words::many(bench.seeds.len() as u64, "file to start from"), super::words::many(bench.cases.len() as u64, "case")));
+        tell(run, &format!("checking {} and {}", super::words::many(bench.seeds.len() as u64, "starting file"), super::words::many(bench.cases.len() as u64, "case")));
         candidates.extend(check(bench, run, folder, &watch.flag)?);
         if run.cases.iter().any(|c| c.control && c.failed.is_some()) {
             run.state = State::Done;
@@ -650,7 +672,9 @@ fn steps(
     }
     run.state = State::Judging;
     store::write_run(project, run)?;
-    tell(run, &format!("trying {} failures again in new processes", candidates.len()));
+    if !candidates.is_empty() {
+        tell(run, &format!("trying {} again in new processes", super::words::many(candidates.len() as u64, "failure")));
+    }
     let judged = judge::judge(bench, run, folder, candidates, cancel)?;
     for found in judged {
         match run.results.iter_mut().find(|r| r.id == found.id) {
@@ -708,6 +732,8 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
             let mut made = Candidate::new(folder, &bytes, &format!("{origin} {}: {}", input.name, input.about), ran, &output)?;
             if ran.kind.is_none() {
                 made.lose(missing, input.records.clone());
+                let name = format!("lost_result|{}", input.name);
+                made.ran.signature = input.signature.clone().unwrap_or(name);
             }
             candidates.push(made);
         }

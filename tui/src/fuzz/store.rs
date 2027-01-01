@@ -19,6 +19,12 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "fuzz";
 pub const BUILD: &str = "build";
 pub const RUNS: &str = "runs";
+/// Where untrusted input goes, as the last analysis of it said.
+pub const REACH: &str = "reach.json";
+/// A run holds it from its build to its end.
+pub const LOCK: &str = "build.lock";
+/// How many seconds a run has until it takes the lock.
+const QUIET: i64 = 10;
 const RUN: &str = "run.json";
 /// Says who wrote the harness and that a person let it run, each with the digest of its files.
 const ACCEPTED: &str = "accepted.json";
@@ -233,7 +239,16 @@ pub fn write_run(project: &Path, run: &Run) -> Result<(), String> {
 }
 
 fn read_run(folder: &Path) -> Option<Run> {
-    let run: Run = serde_json::from_str(&seal::read(&folder.join(RUN))?).ok()?;
+    let mut run: Run = serde_json::from_str(&seal::read(&folder.join(RUN))?).ok()?;
+    // Its process can be gone without a word. What it wrote last is enough to go on with.
+    if !run.state.is_over() && super::run::now() - run.updated > QUIET {
+        let lock = folder.parent().and_then(Path::parent).map(|target| target.join(LOCK));
+        let free = lock.and_then(|path| std::fs::File::open(path).ok()).is_none_or(|file| file.try_lock().is_ok());
+        if free {
+            run.state = super::State::Paused;
+            run.ended_by = "it was cut off".into();
+        }
+    }
     (run.schema == SCHEMA).then_some(run)
 }
 
@@ -269,6 +284,30 @@ pub fn find_result(project: &Path, id: &str) -> Result<(Run, super::Found), Stri
         Some((run, found))
     });
     matching.next().ok_or_else(|| format!("there is no result '{}'", crate::agent::markdown::visible(id)))
+}
+
+/// The confirmed failures of earlier runs of a target with their inputs, as they were found and made
+/// smaller. Every later run tries them again. Each has the name that it gets as a case.
+pub fn earlier(project: &Path, target: &str, most: usize) -> Vec<(String, super::Found, PathBuf)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for run in runs(project).into_iter().filter(|r| r.target == target) {
+        let folder = run_folder(project, target, &run.id);
+        for found in run.results.iter().filter(|r| r.verdict == super::Verdict::Confirmed) {
+            if !seen.insert(found.id.clone()) {
+                continue;
+            }
+            let first = found.minimized.is_some().then(|| (format!("{}-first", found.id), &found.input));
+            for (name, input) in [(found.id.clone(), &found.minimized.clone().unwrap_or_else(|| found.input.clone()))].into_iter().chain(first) {
+                let input = folder.join(input);
+                if input.is_file() {
+                    out.push((name, found.clone(), input));
+                }
+            }
+        }
+    }
+    out.truncate(most);
+    out
 }
 
 /// What another chennai asks of a run that goes on.

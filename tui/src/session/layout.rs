@@ -25,6 +25,8 @@ pub const FILES: &str = "files";
 pub const SESSION: &str = "session.json";
 /// The file that a chennai working in the project holds a lock on.
 pub const LOCK: &str = "session.lock";
+/// What `chennai fuzz` keeps, with a folder for each target, below [`CHEN`].
+pub const FUZZ: &str = "fuzz";
 pub const IGNORE: &str = ".gitignore";
 /// The roles and the orchestration that a person wrote, below [`CHEN`].
 pub const ROLES: &str = "agents";
@@ -111,8 +113,23 @@ pub fn classify(parts: &[&str]) -> Class {
             Class::State
         }
         ["chennai-debug-logs", name] if is_tool_log(name) => Class::Cache,
+        [FUZZ, "reach.json" | "reach.json.seal"] => Class::Cache,
+        [FUZZ, _, ref rest @ ..] => in_fuzz(rest),
         [REPORTS, ref rest @ ..] => in_reports(rest).unwrap_or(Class::Person),
         _ if is_cache(&settled) => Class::Cache,
+        _ => Class::Person,
+    }
+}
+
+/// What a file of a fuzz target is. The harness, the valid files and the cases are a person's to change,
+/// so they are only known by the list of the session.
+fn in_fuzz(parts: &[&str]) -> Class {
+    match parts {
+        ["build" | "build.out" | "out", ..] | ["build.log" | "build.lock"] => Class::Cache,
+        [name] if name.starts_with("chennai-fuzz-runner-") => Class::Cache,
+        ["accepted.json" | "accepted.json.seal"] => Class::State,
+        ["runs", _, "asked"] => Class::Cache,
+        ["runs", _, ..] => Class::Result,
         _ => Class::Person,
     }
 }
@@ -242,7 +259,7 @@ pub const REPORT_FOLDERS: [&str; 4] = ["parts", "patches", "reproducers", "runs"
 const IGNORE_HEADER: &str = "# What chennai writes here. `chennai session` removes it.";
 /// The entries of the ignore file. The ignore file ignores itself, so that a project without one
 /// stays clean.
-const IGNORED: [&str; 18] = [
+const IGNORED: [&str; 19] = [
     "/.gitignore",
     "/chennai-reports/",
     "/agent-state/",
@@ -251,6 +268,7 @@ const IGNORED: [&str; 18] = [
     "/triage.json",
     "/triage.json.seal",
     "/cache/",
+    "/fuzz/",
     "/tool/",
     "/tmp/",
     "/astgen/",
@@ -380,6 +398,13 @@ mod tests {
             (&format!("astgen/{hash}/src/a.ts.typemap"), Class::Cache),
             (&format!("astgen/.{hash}.1k2j.tmp/a.js.json"), Class::Cache),
             (&format!("pydeps/flask-3.0.0/{hash}.frag"), Class::Cache),
+            ("fuzz/parse/build/src/main.go", Class::Cache),
+            ("fuzz/parse/out/judge/0-1.output", Class::Cache),
+            ("fuzz/parse/build.log", Class::Cache),
+            ("fuzz/parse/chennai-fuzz-runner-aarch64", Class::Cache),
+            ("fuzz/parse/accepted.json.seal", Class::State),
+            ("fuzz/parse/runs/20260101-000000-ab12/run.json", Class::Result),
+            ("fuzz/parse/runs/20260101-000000-ab12/inputs/0123456789abcdef", Class::Result),
             ("triage.json", Class::Decision),
             ("facts-memory/login.md", Class::Decision),
             ("facts-memory/login.md.seal", Class::Decision),
@@ -395,6 +420,9 @@ mod tests {
         for path in [
             "agents/roles/recon.md",
             "agents/orchestrate.toml",
+            "fuzz/parse/target.toml",
+            "fuzz/parse/harness/main.go",
+            "fuzz/parse/seeds/valid.bin",
             "notes.md",
             "app.atom",
             "my.frag",

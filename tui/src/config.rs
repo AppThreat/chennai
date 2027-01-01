@@ -218,6 +218,9 @@ pub struct Config {
     /// Whether an interface keeps its conversations below `.chen`; `conversations = false` in the
     /// config file or `--no-conversations` turns it off.
     pub conversations: bool,
+    /// The agent may write fuzz targets and run them. `--allow-fuzz` alone sets it: no file and no
+    /// variable does, since the project or an agent could bring one.
+    pub allow_fuzz: bool,
 }
 
 impl Config {
@@ -307,7 +310,7 @@ impl Config {
 
         let conversations = file_cfg.conversations.unwrap_or(true);
 
-        Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+        Config { allow_fuzz: false, conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
     }
 
     /// The value of `terminal` in the text of a config file.

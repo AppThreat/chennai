@@ -868,6 +868,7 @@ pub mod tests {
             max_subagents: 1,
             turn_budget: 1,
             token_budget: 1,
+            fuzz: false,
         }
     }
 

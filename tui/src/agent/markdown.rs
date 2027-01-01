@@ -232,6 +232,14 @@ fn locations(out: &mut String, f: &Finding, sinks: usize) {
 
 /// What a weakness of this kind usually lets an attacker do.
 pub fn impact(cwe: Option<&str>) -> &'static str {
+    match cwe.unwrap_or_default() {
+        "CWE-129" | "CWE-248" | "CWE-617" | "CWE-674" | "CWE-476" | "CWE-369" => return "Crafted input can end the program.",
+        "CWE-835" => return "Crafted input can keep the program busy without an end.",
+        "CWE-789" => return "A small input can take so much memory that the program is ended.",
+        "CWE-755" => return "A result can be incomplete or wrong, and nobody is told.",
+        "CWE-436" => return "Two readers understand the same input differently, so a check in one says nothing about the other.",
+        _ => {}
+    }
     match cwe.map(cwe_family).unwrap_or_default().as_str() {
         "command-injection" => "Input that reaches the sink can run commands on the host.",
         "sql-injection" => "Input that reaches the sink can change the database statement.",

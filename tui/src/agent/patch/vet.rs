@@ -111,6 +111,8 @@ pub struct Baseline {
     claimed: Vec<usize>,
     /// The name of the dangerous call.
     pub call: Option<String>,
+    /// An input shows the weakness, and no call is at its end.
+    pub by_input: bool,
 }
 
 impl Baseline {
@@ -131,10 +133,10 @@ impl Baseline {
             if !claimed.is_empty() {
                 let end = before.paths[claimed[0]].steps.last().and_then(|s| call_name(&s.code));
                 let call = end.map(String::from).or(call);
-                return Baseline { all, sinks, before, claimed, call };
+                return Baseline { all, sinks, before, claimed, call, by_input: false };
             }
         }
-        Baseline { all, sinks: Sinks::Tagged(DANGEROUS_TAGS), before: empty(), claimed: Vec::new(), call }
+        Baseline { all, sinks: Sinks::Tagged(DANGEROUS_TAGS), before: empty(), claimed: Vec::new(), call, by_input: false }
     }
 
     /// Whether the analyzer shows the claimed path in the current code.
@@ -210,7 +212,11 @@ pub fn vet(
     }
     compare(baseline, after, after_root, diff, &mut out);
 
-    if out.path != PathState::Remains {
+    if baseline.by_input {
+        // The analyzer never showed it, so it has nothing to say about it.
+        out.path = PathState::NotAssessed;
+        out.notes.pop();
+    } else if out.path != PathState::Remains {
         if let Some(call) = baseline.call.as_deref().filter(|c| names_without_calling(c, &diff.added)) {
             out.reject.push(format!("it gives {call} another name, which hides the call and does not fix it"));
         }
@@ -399,6 +405,7 @@ mod tests {
                 before: paths(),
                 claimed: vec![sources.iter().position(|s| *s == 20).unwrap()],
                 call: Some("system".into()),
+                by_input: false,
             };
             for (left, state) in [(&sources[..], PathState::Remains), (&[], PathState::Gone)] {
                 let after = Analysis { engine: None, backend: Some(Box::new(backend(left))) };

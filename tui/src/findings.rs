@@ -19,7 +19,7 @@ pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
 pub(crate) use decide::{MAX_REASON, cut_reason, record_one};
 pub use kept::{found_by, found_by_audit, found_by_words};
-pub(crate) use kept::{Looked, as_recorded, still_counts};
+pub(crate) use kept::{Looked, of_fuzz_runs, as_recorded, still_counts};
 pub use list::Grouping;
 pub use round::{Counts, Did, Round, about_words};
 pub use markdown::markdown_of;

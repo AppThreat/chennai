@@ -836,6 +836,7 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         }
     }
 

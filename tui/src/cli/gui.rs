@@ -37,7 +37,7 @@ fn given(args: &Args) -> Result<Given, String> {
         path, more, engine, sandbox, theme, source, ask, provider, model, api_key, base_url, reports_dir,
         no_thinking, effort, role_model, role_effort, system_prompt, debug, orchestrate,
         max_subagents, turn_budget, token_budget, json, schema, export, min_severity, command, events, atom_copy,
-        no_conversations, work_dir, terminal, chosen,
+        no_conversations, allow_fuzz, work_dir, terminal, chosen,
     } = args;
     let Some(CliCommand::Gui { path: own_path, source: own_source, engine: own_engine, reports_dir: own_reports }) = command else {
         return Ok(Given::default());
@@ -98,7 +98,7 @@ fn given(args: &Args) -> Result<Given, String> {
             option(name, Some(format!("{role}={value}").into()));
         }
     }
-    let flags = [("--no-thinking", no_thinking), ("--orchestrate", orchestrate), ("--debug", debug)];
+    let flags = [("--no-thinking", no_thinking), ("--orchestrate", orchestrate), ("--debug", debug), ("--allow-fuzz", allow_fuzz)];
     out.arguments.extend(flags.into_iter().filter(|(_, set)| **set).map(|(name, _)| name.into()));
     if let Some(key) = api_key {
         // The provider decides which variable chennai-gui reads.

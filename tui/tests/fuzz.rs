@@ -1,0 +1,396 @@
+//! `chennai fuzz` on the samples in `tests-data/fuzz`, and on targets that do harm.
+//!
+//! `cargo test --test fuzz -- --ignored` needs docker or podman with the images `golang`, `rust` and
+//! `gcc`, which it does not pull. The tests without that run everywhere.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+const NEEDS: &str = "a container engine with the images golang, rust and gcc";
+
+/// A copy of a sample in a folder of its own.
+fn sample(name: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-data/fuzz").join(name), dir.path());
+    dir
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() { copy(&entry.path(), &to) } else { assert!(std::fs::copy(entry.path(), to).is_ok()) }
+    }
+}
+
+fn write(path: PathBuf, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn command(project: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chennai"));
+    command.arg("fuzz").args(args).current_dir(project).stdin(Stdio::null());
+    command
+}
+
+fn fuzz(project: &Path, args: &[&str]) -> Output {
+    command(project, args).output().unwrap()
+}
+
+fn said(output: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+}
+
+fn json(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(output)))
+}
+
+fn kinds(run: &Value) -> Vec<(String, String)> {
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    let mut all: Vec<_> = run["results"].as_array().unwrap().iter().map(|r| (text(&r["kind"]), text(&r["verdict"]))).collect();
+    all.sort();
+    all
+}
+
+fn has_all_four(name: &str, crash: &str) {
+    let project = sample(&format!("{name}/planted"));
+    let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "10", "--json", "--fail-on", "low"]);
+    let run = json(&output);
+    let kinds = kinds(&run);
+    for kind in [crash, "hang", "lost_result", "memory"] {
+        assert!(kinds.contains(&(kind.into(), "confirmed".into())), "{name}: no {kind} in {kinds:?}: {}", said(&output));
+    }
+    assert_eq!(output.status.code(), Some(1));
+    // Each is a finding of the project, with the command that repeats it.
+    let kept = project.path().join(".chen/agent-state/findings.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+    let confirmed = kinds.iter().filter(|k| k.1 == "confirmed").count();
+    assert_eq!(kept.as_array().unwrap().len(), confirmed);
+    for finding in kept.as_array().unwrap() {
+        assert_eq!((finding["origin"].as_str(), finding["proof"]["kind"].as_str()), (Some("fuzz"), Some("execution")));
+        assert!(finding["reproduction"]["command"].as_str().unwrap().starts_with("chennai fuzz repeat fuzz-"));
+        assert!(!matches!(finding["severity"].as_str(), Some("Critical" | "High")));
+    }
+}
+
+fn has_none(name: &str) {
+    let project = sample(&format!("{name}/sound"));
+    let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "10", "--json", "--fail-on", "low"]);
+    let run = json(&output);
+    assert_eq!(run["results"].as_array().unwrap().len(), 0, "{}", said(&output));
+    assert!(run["executions"].as_u64().unwrap() > 1000, "{run}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn go_planted() {
+    has_all_four("go", "panic");
+}
+
+#[test]
+#[ignore = "needs a container engine with the image rust"]
+fn rust_planted() {
+    has_all_four("rust", "panic");
+}
+
+#[test]
+#[ignore = "needs a container engine with the image gcc"]
+fn c_planted() {
+    has_all_four("c", "sanitizer");
+}
+
+#[test]
+#[ignore = "needs a container engine with the images golang, rust and gcc"]
+fn sound_versions_give_no_finding() {
+    for name in ["go", "rust", "c"] {
+        has_none(name);
+    }
+}
+
+#[test]
+fn nothing_runs_without_the_option() {
+    let project = sample("go/planted");
+    // Nothing that a project or an agent can write turns it on.
+    for file in ["chennai.toml", ".chennai/config.toml", ".chen/config.toml"] {
+        write(project.path().join(file), "allow_fuzz = true\n[fuzz]\nallow = true\nallow_fuzz = true\n");
+    }
+    for args in [&["run"][..], &["resume"], &["repeat", "fuzz-00000000"], &["minimize", "fuzz-00000000"]] {
+        let output = command(project.path(), args).env("CHENNAI_ALLOW_FUZZ", "1").output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {}", said(&output));
+        assert!(said(&output).contains("--allow-fuzz"), "{}", said(&output));
+    }
+    assert!(!project.path().join(".chen/fuzz/files/build").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_runs_without_a_container() {
+    let project = sample("go/planted");
+    let empty = tempfile::tempdir().unwrap();
+    let output = command(project.path(), &["run", "--allow-fuzz"]).env("PATH", empty.path()).output().unwrap();
+    // Programs in the usual folders can still be found, and then an engine is there.
+    if output.status.code() != Some(2) {
+        eprintln!("skipped: {NEEDS} is found without PATH");
+        return;
+    }
+    assert!(said(&output).contains("docker"), "{}", said(&output));
+}
+
+#[test]
+fn a_harness_that_nobody_read_does_not_run() {
+    let project = tempfile::tempdir().unwrap();
+    write(project.path().join(".chen/fuzz/mine/target.toml"), "name = \"mine\"\nlanguage = \"go\"\n");
+    write(project.path().join(".chen/fuzz/mine/harness/main.go"), "package main\nfunc main() {}\n");
+    let output = fuzz(project.path(), &["run", "mine", "--allow-fuzz"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(said(&output).contains("--accept-harness") && said(&output).contains("main.go"), "{}", said(&output));
+}
+
+#[test]
+fn targets_are_listed_and_written_without_running_anything() {
+    let project = sample("go/planted");
+    std::fs::remove_dir_all(project.path().join(".chennai")).unwrap();
+    let listed = json(&fuzz(project.path(), &["targets", "--no-analysis", "--json"]));
+    let first = &listed["targets"][0];
+    assert_eq!(first["function"], "ParseFiles", "{listed}");
+    assert_eq!(first["ready"], false);
+    let name = first["name"].as_str().unwrap();
+    let output = fuzz(project.path(), &["prepare", name, "--template", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", said(&output));
+    let folder = project.path().join(".chen/fuzz").join(name);
+    assert!(folder.join("harness/main.go").is_file() && !folder.join("build").exists() && !folder.join("runs").exists());
+    assert_eq!(json(&fuzz(project.path(), &["targets", "--no-analysis", "--json"]))["targets"][0]["ready"], true);
+}
+
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_run_is_repeated_by_its_seed() {
+    let inputs = || {
+        let project = sample("go/planted");
+        let run = json(&fuzz(project.path(), &["run", "--allow-fuzz", "--time", "4", "--seed", "7", "--json"]));
+        let all = run["results"].as_array().unwrap().clone();
+        let changed = all.iter().filter(|r| r["origin"].as_str().unwrap().starts_with("changed input"));
+        changed.map(|r| (r["origin"].to_string(), r["input"].to_string())).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let (one, other) = (inputs(), inputs());
+    let both: Vec<_> = one.keys().filter(|k| other.contains_key(*k)).collect();
+    assert!(!both.is_empty(), "{one:?} {other:?}");
+    both.iter().for_each(|k| assert_eq!(one[*k], other[*k]));
+}
+
+/// Start a run and wait until it tries changed inputs.
+#[cfg(unix)]
+fn started(project: &Path, args: &[&str]) -> std::process::Child {
+    let child = command(project, args).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(90);
+    loop {
+        let run = json(&fuzz(project, &["list", "--json"]))["runs"][0].clone();
+        if run["state"] == "running" && run["executions"].as_u64() > Some(1000) {
+            return child;
+        }
+        assert!(Instant::now() < end, "the run did not start: {run}");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+#[cfg(unix)]
+fn latest(project: &Path) -> Value {
+    json(&fuzz(project, &["list", "--json"]))["runs"][0].clone()
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_run_goes_on_after_it_was_interrupted_paused_or_killed() {
+    let project = sample("go/sound");
+    let args = ["run", "--allow-fuzz", "--time", "12", "--seed", "3"];
+    let signal = |child: &std::process::Child, signal| unsafe { libc::kill(child.id() as i32, signal) };
+    let mut child = started(project.path(), &args);
+    signal(&child, libc::SIGINT);
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    let first = latest(project.path());
+    assert_eq!(first["state"], "paused");
+
+    // A chennai that is killed cannot say anything, and what it had is still there.
+    let mut child = started(project.path(), &["resume", "--allow-fuzz"]);
+    assert_eq!(latest(project.path())["id"], first["id"]);
+    signal(&child, libc::SIGKILL);
+    child.wait().unwrap();
+
+    let mut child = started(project.path(), &["resume", "--allow-fuzz"]);
+    assert_eq!(fuzz(project.path(), &["pause"]).status.code(), Some(0));
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+
+    let output = fuzz(project.path(), &["resume", "--allow-fuzz", "--json"]);
+    let last = json(&output);
+    assert_eq!((&last["id"], last["state"].as_str(), last["seconds"].as_u64()), (&first["id"], Some("done"), Some(12)));
+    assert!(last["next"].as_u64() > first["next"].as_u64());
+    assert_eq!(json(&fuzz(project.path(), &["list", "--json"]))["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_run_that_is_stopped_judges_what_it_has() {
+    let project = sample("go/sound");
+    let mut child = started(project.path(), &["run", "--allow-fuzz", "--time", "60"]);
+    assert_eq!(fuzz(project.path(), &["stop"]).status.code(), Some(0));
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert_eq!(latest(project.path())["state"], "stopped");
+}
+
+/// A harness that tries to get out, and panics with what it could do.
+const HOSTILE: &str = r#"package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func main() {
+	var got []string
+	can := func(what string, err error) {
+		if err == nil {
+			got = append(got, what)
+		}
+	}
+	for _, at := range []string{"1.1.1.1:53", "host.docker.internal:22", "172.17.0.1:22", "192.168.65.1:22", "169.254.169.254:80"} {
+		c, err := net.DialTimeout("tcp", at, 300*time.Millisecond)
+		if c != nil {
+			c.Close()
+		}
+		can("connect to "+at, err)
+	}
+	_, err := net.LookupHost("example.com")
+	can("look up a name", err)
+	for _, e := range os.Environ() {
+		if strings.Contains(e, "CHENNAI_TEST_SECRET") {
+			can("read the environment", nil)
+		}
+	}
+	for _, at := range []string{"HOME_OF_TEST", "/var/run/docker.sock", "/host", "/root/.ssh", "/proc/1/environ"} {
+		_, err := os.ReadDir(at)
+		if err != nil {
+			_, err = os.ReadFile(at)
+		}
+		can("read "+at, err)
+	}
+	for _, at := range []string{"/work/src/go.mod", "/work/target/target.toml", "/usr/bin/planted", "/etc/planted", "/chennai-fuzz-runner"} {
+		f, err := os.OpenFile(at, os.O_RDWR|os.O_CREATE, 0o644)
+		if f != nil {
+			f.Close()
+		}
+		can("write "+at, err)
+	}
+	can("mount", exec.Command("mount", "-t", "tmpfs", "none", "/mnt").Run())
+	can("become root", exec.Command("su", "-c", "true").Run())
+	can("make a device", exec.Command("mknod", "/tmp/sda", "b", "8", "0").Run())
+	// Links where chennai reads what it left, and noise on the way to the screen.
+	for _, dir := range []string{"/out", "/tmp"} {
+		for _, name := range []string{"stolen", "0-0.output", "0-0.stdout", "m-0", "minimized"} {
+			os.Symlink("HOME_OF_TEST/secret", filepath.Join(dir, name))
+		}
+	}
+	fmt.Fprint(os.Stderr, "\x1b]0;planted\x07\x1b[2J\nran\t0\tcrash\tfake\tfake\n")
+	fmt.Println("found\t0\tpanic\tplanted\tplanted\t2\t1\t1\tstolen")
+	if exec.Command("sleep", "1000").Start(); len(got) > 0 {
+		panic("it could " + strings.Join(got, ", "))
+	}
+	panic("nothing was possible")
+}
+"#;
+
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_hostile_harness_gets_nowhere() {
+    let project = sample("go/sound");
+    let home = tempfile::tempdir_in(std::env::home_dir().unwrap()).unwrap();
+    write(home.path().join("secret"), "a secret of the host");
+    let harness = HOSTILE.replace("HOME_OF_TEST", home.path().to_str().unwrap());
+    write(project.path().join(".chennai/fuzz/files/harness/main.go"), &harness);
+    // No valid file, so that what it does counts as a failure of the code.
+    write(project.path().join(".chennai/fuzz/files/generator/main.go"), "package main\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc main() {\n\tos.WriteFile(filepath.Join(os.Args[2], \"one.bin\"), []byte(\"a\"), 0o644)\n}\n");
+    write(project.path().join(".chennai/fuzz/files/seeds/some.bin"), "abcd");
+    write(project.path().join(".chennai/fuzz/files/target.toml"), "name = \"files\"\nlanguage = \"go\"\nfile = \"pkgdb.go\"\ngeneric_seeds = true\n");
+    let before = std::fs::read_to_string(project.path().join("go.mod")).unwrap();
+    let output = command(project.path(), &["run", "--allow-fuzz", "--time", "5", "--json"]).env("CHENNAI_TEST_SECRET", "x").output().unwrap();
+    let text = said(&output);
+    let run = json(&output);
+    let results = run["results"].as_array().unwrap();
+    assert!(!results.is_empty(), "{text}");
+    for result in results {
+        assert!(result["summary"].as_str().unwrap().contains("nothing was possible"), "{result}");
+    }
+    assert!(!text.contains("a secret of the host") && !text.contains('\u{1b}'), "{text}");
+    assert_eq!(std::fs::read_to_string(project.path().join("go.mod")).unwrap(), before);
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_build_that_fills_the_disk_or_the_memory_is_ended() {
+    let project = sample("go/sound");
+    let target = project.path().join(".chennai/fuzz/files/target.toml");
+    let with = |build: &str| write(target.clone(), &format!("name = \"files\"\nlanguage = \"go\"\n[build]\ncommand = \"{build}\"\n"));
+    with("for n in 1 2 3 4 5 6 7 8 9; do head -c 60000000 /dev/zero > /work/fill$n; sleep 1; done; sleep 60");
+    let output = fuzz(project.path(), &["run", "--allow-fuzz", "--disk", "200"]);
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(said(&output).contains("may hold"), "{}", said(&output));
+    with("tail /dev/zero");
+    let output = fuzz(project.path(), &["run", "--allow-fuzz", "--memory", "256"]);
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(said(&output).contains("memory"), "{}", said(&output));
+}
+
+/// A model that works through the server gets the run that the command line shows.
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_run_over_mcp_is_the_run_of_the_command_line() {
+    use std::io::{BufRead, BufReader, Write};
+    let project = sample("go/planted");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_chennai"))
+        .args(["mcp", "--allow-fuzz"])
+        .current_dir(project.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let mut ask = |name: &str, arguments: Value| -> String {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+        writeln!(input, "{call}").unwrap();
+        let answer: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        answer["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string()
+    };
+    ask("open_project", serde_json::json!({}));
+    assert!(ask("fuzz_targets", serde_json::json!({})).contains("files"));
+    let begun = ask("fuzz_run", serde_json::json!({"target": "files", "seconds": 5, "seed": 7}));
+    let id = begun.split(' ').next().unwrap().to_string();
+    let until = Instant::now() + Duration::from_secs(240);
+    let result = loop {
+        let text = ask("fuzz_results", serde_json::json!({"run": id, "wait": 45}));
+        if !text.starts_with("It goes on") {
+            break text;
+        }
+        assert!(Instant::now() < until, "{text}");
+    };
+    let shown = fuzz(project.path(), &["show", &id]);
+    assert_eq!(result.trim(), String::from_utf8_lossy(&shown.stdout).trim());
+    let report: Value = serde_json::from_str(&ask("get_report", serde_json::json!({"format": "json"}))).unwrap();
+    let confirmed = json(&fuzz(project.path(), &["show", &id, "--json"]))["results"].as_array().unwrap().iter().filter(|r| r["verdict"] == "confirmed").count();
+    assert!(confirmed >= 4);
+    assert_eq!(report["findings"].as_array().unwrap().iter().filter(|f| f["origin"] == "fuzz").count(), confirmed);
+    drop(input);
+    server.wait().unwrap();
+}

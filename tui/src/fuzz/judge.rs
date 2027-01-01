@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// In how many new processes a failure has to happen.
 pub const TIMES: u32 = 3;
@@ -18,6 +18,8 @@ pub const TIMES: u32 = 3;
 const INPUTS: usize = 3;
 const MINIMIZED: usize = 12;
 const MINIMIZE_SECONDS: u64 = 10;
+/// The time for all of them together. `chennai fuzz minimize` gives one more of it.
+const MINIMIZE_ALL: Duration = Duration::from_secs(60);
 const OUTPUT: usize = 6000;
 
 /// An input that failed once.
@@ -191,12 +193,17 @@ pub fn judge(
         chosen.into_iter().partition(|c| c.ran.kind.as_deref() == Some("hang"));
     let mut tried = repeat(bench, run, folder, &quick, bench.limits.input_ms, cancel)?;
     // What took too long here gets the time that a hang is judged by.
-    let late: Vec<Candidate> = tried
-        .iter()
-        .filter(|(_, runs)| runs.iter().any(|(r, _)| r.kind.as_deref() == Some("hang")))
-        .map(|(c, _)| c.clone())
-        .collect();
-    tried.retain(|(c, _)| !late.iter().any(|l| l.input == c.input));
+    let mut late: Vec<Candidate> = Vec::new();
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    tried.retain(|(candidate, runs)| {
+        let Some((ran, _)) = runs.iter().find(|(r, _)| r.kind.as_deref() == Some("hang")) else { return true };
+        let seen = places.entry(ran.signature.clone()).or_default();
+        *seen += 1;
+        if *seen <= INPUTS {
+            late.push(candidate.clone());
+        }
+        false
+    });
     tried.extend(repeat(bench, run, folder, &[slow, late].concat(), HANG_MS, cancel)?);
 
     let mut out: BTreeMap<String, Found> = BTreeMap::new();
@@ -211,8 +218,12 @@ pub fn judge(
     // A failure that was confirmed with one input needs no second entry for an input that was not.
     let places: BTreeSet<String> = all.iter().filter(|f| f.verdict == Verdict::Confirmed).map(|f| f.signature.clone()).collect();
     all.retain(|f| f.verdict == Verdict::Confirmed || !places.contains(&f.signature));
-    for found in all.iter_mut().filter(|f| f.verdict == Verdict::Confirmed && f.lost.is_empty()).take(MINIMIZED) {
-        if cancel.load(Ordering::Relaxed) {
+    let mut smaller: Vec<&mut Found> = all.iter_mut().filter(|f| f.verdict == Verdict::Confirmed && f.lost.is_empty()).collect();
+    // Each try of a hang takes as long as the program may run.
+    smaller.sort_by_key(|f| f.kind == "hang");
+    let began = Instant::now();
+    for found in smaller.into_iter().take(MINIMIZED) {
+        if began.elapsed() > MINIMIZE_ALL || cancel.load(Ordering::Relaxed) {
             break;
         }
         // The input as it is will do where this does not work.
@@ -268,14 +279,16 @@ fn repeat(
 
 fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Found {
     let failed: Vec<&(Ran, String)> = runs.iter().filter(|(r, _)| r.kind.is_some()).collect();
-    let same = failed.iter().filter(|(r, _)| r.signature == failed[0].0.signature).count();
+    // The one that says most about where it was.
+    let telling = failed.iter().max_by_key(|(r, _)| (r.signature.len(), std::cmp::Reverse(r.milliseconds)));
+    let same = telling.map_or(0, |(t, _)| failed.iter().filter(|(r, _)| failure::same(&r.signature, &t.signature)).count());
     let verdict = match same {
         _ if runs.is_empty() => Verdict::Candidate,
         n if n == TIMES as usize => Verdict::Confirmed,
         0 => Verdict::NotRepeated,
         _ => Verdict::Flaky,
     };
-    let (ran, output) = failed.first().map_or((&candidate.ran, &candidate.output), |(r, o)| (r, o));
+    let (ran, output) = telling.map_or((&candidate.ran, &candidate.output), |(r, o)| (r, o));
     let mut found = candidate.unjudged();
     found.verdict = verdict;
     found.repeated = (same as u32, runs.len() as u32);
@@ -317,7 +330,7 @@ pub fn minimize(
     let mut same = false;
     bench.step(&plan, &out, Duration::from_secs(seconds + 60), cancel, &mut |said| {
         if let Said::Found(ran) = said {
-            same = ran.signature == found.signature;
+            same = failure::same(&ran.signature, &found.signature);
         }
     })?;
     if !same {

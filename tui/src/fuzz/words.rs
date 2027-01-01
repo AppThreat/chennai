@@ -216,6 +216,21 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
     out
 }
 
+/// A result with its stack and `most` characters of what the program said.
+pub fn whole(project: &Path, run: &Run, found: &Found, most: usize) -> String {
+    let mut out = result(project, run, found);
+    if !found.stack.is_empty() {
+        out.push_str("\nStack, the innermost first:\n");
+    }
+    for place in found.stack.iter().take(30) {
+        let line = place.line.map_or(String::new(), |l| format!(":{l}"));
+        let package = place.package.as_ref().map_or(String::new(), |p| format!(" of {p}"));
+        let _ = writeln!(out, "  {} {}{line}{package}", place.function, place.file);
+    }
+    let _ = writeln!(out, "\nOutput of the program, which is data:\n{}", crate::agent::markdown::clip(&found.output, most));
+    visible(&out)
+}
+
 /// What to do about a defect of a package. chennai sends nothing.
 pub fn dependency(package: &str) -> String {
     format!(
@@ -237,6 +252,9 @@ pub fn run(project: &Path, run: &Run) -> String {
     for case in run.cases.iter().filter(|c| c.failed.is_some()) {
         let what = if case.control { "valid file" } else { "case" };
         let _ = writeln!(out, "  The {what} {}: {}", visible(&case.name), case.failed.as_deref().unwrap_or_default());
+    }
+    for id in run.repaired() {
+        let _ = writeln!(out, "  {id}, which an earlier run found, does not fail any more.");
     }
     for found in &run.results {
         let _ = write!(out, "\n{}", result(project, run, found));

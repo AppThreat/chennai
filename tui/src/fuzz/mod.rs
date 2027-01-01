@@ -10,11 +10,14 @@
 //! and a person can edit it. A *run* ([`run`]) builds it, checks the valid files first, mutates them,
 //! and judges each failure in fresh processes ([`judge`]). What it found is kept as [`Run`].
 
+pub mod client;
 pub mod container;
 pub mod deps;
 pub mod existing;
 pub mod finding;
+pub mod fix;
 pub mod judge;
+pub mod page;
 pub mod prepare;
 pub mod run;
 pub mod runner;
@@ -57,7 +60,7 @@ impl State {
 }
 
 /// What is known about a failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     /// It happened in each of three new processes.
@@ -67,6 +70,7 @@ pub enum Verdict {
     /// It did not happen again.
     NotRepeated,
     /// It was not judged, because the run ended first.
+    #[default]
     Candidate,
 }
 
@@ -82,7 +86,7 @@ pub struct Place {
 }
 
 /// A failure, and the input that causes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
     pub id: String,
     pub verdict: Verdict,
@@ -155,7 +159,16 @@ pub struct Case {
     /// A valid file, which has to be read without trouble before anything else counts.
     pub control: bool,
     /// `None` when it was read, or refused with an error, as it should be.
+    /// The input of a failure that an earlier run confirmed has the id of that as its name.
     pub failed: Option<String>,
+}
+
+/// The failure of an earlier run that a case is an input of: the one that was made smaller has its id as
+/// its name, and the first one has `-first` behind it.
+pub fn id_of_case(name: &str) -> Option<&str> {
+    let id = name.strip_suffix("-first").unwrap_or(name);
+    let digits = id.strip_prefix("fuzz-")?;
+    (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
 }
 
 /// What a fuzzer that the image or the project has did.
@@ -210,6 +223,17 @@ pub struct Run {
 }
 
 impl Run {
+    /// The failures of earlier runs whose input was tried again and does not fail in that way any more.
+    pub fn repaired(&self) -> Vec<&str> {
+        let fails = |id: &str| self.results.iter().any(|r| r.id == id);
+        let over = matches!(self.state, State::Done | State::Stopped) && self.covered();
+        let failed = |id: &str| self.cases.iter().any(|c| c.failed.is_some() && id_of_case(&c.name) == Some(id));
+        let mut ids: Vec<&str> = self.cases.iter().filter(|_| over).filter_map(|c| id_of_case(&c.name)).collect();
+        ids.dedup();
+        ids.retain(|id| !fails(id) && !failed(id));
+        ids
+    }
+
     pub fn confirmed(&self) -> impl Iterator<Item = &Found> {
         self.results.iter().filter(|r| r.verdict == Verdict::Confirmed)
     }

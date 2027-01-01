@@ -477,6 +477,13 @@ fn gather(
         status = StageStatus::Failed;
         ctx.run.lock().unwrap().scan_notes.push(format!("The code was not analyzed: {reason}"));
     }
+    if prepared.path.is_dir() {
+        let mut notes = std::mem::take(&mut ctx.run.lock().unwrap().scan_notes);
+        for finding in crate::findings::of_fuzz_runs(&prepared.source, Some(&prepared.reports_dir), &mut notes) {
+            ctx.findings.lock().unwrap().add(finding);
+        }
+        ctx.run.lock().unwrap().scan_notes = notes;
+    }
     let change = ctx.run.lock().unwrap().change.clone();
     if let Some(change) = change {
         let reached = ctx.run.lock().unwrap().changed_paths.clone();

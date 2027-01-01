@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const ROLE: &str = include_str!("../../agents/roles/fuzz-writer.md");
-const ANSWER: &str = "write_fuzz_target";
+const ANSWER: &str = "fuzz_prepare";
 const MAX_FILES: usize = 60;
 const MAX_FILE: usize = 256 * 1024;
 const MAX_ALL: usize = 2 << 20;
@@ -114,6 +114,11 @@ the project, a generator of valid files, and files with one suspected defect eac
             "required": ["language", "files"]
         }
     })
+}
+
+/// How a target is written, for a model that is not in the role.
+pub fn guide() -> String {
+    parse_frontmatter(ROLE).body
 }
 
 /// The target that a call of [`write_tool`] describes. `known` is what the code was found to be.

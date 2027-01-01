@@ -1,11 +1,12 @@
 //! A confirmed failure as a finding, so that triage, baselines and every export know it.
 
-use super::{Found, Run, store, words};
+use super::{Found, Run, State, store, words};
 use crate::agent::AgentCtx;
 use crate::agent::finding::{Confidence, Finding, FindingSet, Location, Origin};
 use crate::agent::process_note::ProcessNote;
 use crate::agent::proof::{Analyzer, FlowPath, FlowStep, Proof, ProofKind, ProofState};
-use crate::agent::record::{Reproduction, ReproductionMethod, ReproductionState, RunRecord};
+use crate::agent::audit::{AuditOutcome, StageResult};
+use crate::agent::record::{Reproduction, ReproductionMethod, ReproductionState, RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, SchemaVersion, View};
 use std::path::Path;
 
@@ -50,7 +51,7 @@ fn remediation(found: &Found) -> String {
 pub fn finding(project: &Path, run: &Run, found: &Found) -> Finding {
     let (source, sink) = places(project, run, found);
     let (again, times) = found.repeated;
-    let mut reason = format!("{} in each of {again} of {times} new processes: {}.", words::capital(words::kind(&found.kind)), found.summary);
+    let mut reason = format!("{} in {again} of {times} new processes: {}.", words::capital(words::kind(&found.kind)), found.summary);
     if let Some(package) = found.package() {
         reason.push_str(&format!(" The failing code is in {package}, at {}.", words::where_is(found)));
     }
@@ -122,12 +123,25 @@ pub fn all(project: &Path, run: &Run) -> FindingSet {
     for found in run.confirmed() {
         set.add(finding(project, run, found));
     }
+    if let Ok(decisions) = crate::agent::triage::Decisions::load(project) {
+        crate::agent::triage::apply(&mut set, &[&decisions], project.to_str());
+    }
     set
 }
 
 /// Keep the confirmed results with the findings of the project, and say them in the events.
 pub fn said(project: &Path, run: &Run) -> FindingSet {
     let set = all(project, run);
+    let repaired = run.repaired();
+    let gone = |f: &serde_json::Value| {
+        let id = f["proof"]["reference"].as_str().unwrap_or_default();
+        f["origin"] == "fuzz" && repaired.contains(&id)
+    };
+    if !repaired.is_empty()
+        && let Err(why) = crate::agent::state::drop_findings(project, gone)
+    {
+        eprintln!("[fuzz] The findings that were repaired are still listed: {why}");
+    }
     if !set.findings.is_empty()
         && let Err(why) = ProcessNote::save_findings(project.to_str(), None, &set)
     {
@@ -135,6 +149,12 @@ pub fn said(project: &Path, run: &Run) -> FindingSet {
     }
     crate::events::findings(&set.findings);
     set
+}
+
+/// The findings of fuzz runs that are kept with the project.
+pub fn kept(project: &Path) -> Vec<Finding> {
+    let all = crate::agent::state::all_findings(project).into_iter().filter(|f| f["origin"] == "fuzz");
+    all.filter_map(|f| serde_json::from_value(f).ok()).collect()
 }
 
 /// Sentences for the coverage of any report of the project: what the latest run of each target tried.
@@ -152,15 +172,39 @@ pub fn coverage(project: &Path) -> Vec<String> {
 pub fn write_report(project: &Path, run: &Run, folder: &Path, view: &View, exports: &[ExportFormat]) -> Vec<String> {
     let root = project.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(None, None, Some(root.clone()), folder.to_path_buf(), RunRecord::default());
-    let mut set = all(project, run);
-    if let Ok(decisions) = crate::agent::triage::Decisions::load(project) {
-        crate::agent::triage::apply(&mut set, &[&decisions], Some(&root));
-    }
-    *ctx.findings.lock().unwrap() = set;
+    *ctx.findings.lock().unwrap() = all(project, run);
     let mut notes = vec![format!("Everything but the fuzz target {}: this report is about one fuzz run.", run.target)];
     notes.extend(words::coverage(run));
     notes.push(words::NOT_SAFE.into());
-    ctx.run.lock().unwrap().scan_notes = notes;
-    let document = report::render(SchemaVersion::V2, &ctx, "fuzz", Some(&root), None);
+    {
+        let mut record = ctx.run.lock().unwrap();
+        record.scan_notes = notes;
+        let roots = vec![if run.function.is_empty() { run.target.clone() } else { run.function.clone() }];
+        record.scanned = vec![(Analyzer { name: ANALYZER.into(), version: Some(env!("CARGO_PKG_VERSION").into()), roots }, None)];
+    }
+    let (total, confirmed) = {
+        let set = ctx.findings.lock().unwrap();
+        (set.findings.len(), set.confirmed_count())
+    };
+    let status = match run.state {
+        State::Done if run.covered() => StageStatus::Completed,
+        State::Done | State::Failed => StageStatus::Failed,
+        _ => StageStatus::Cancelled,
+    };
+    let outcome = AuditOutcome {
+        pipeline: vec!["fuzz".into()],
+        stages: vec![StageResult {
+            role: "fuzz".into(),
+            summary: format!("Changed inputs for {}, and a second look at each that failed; no model and no review.", run.target),
+            findings_delta: total,
+            completed: status.is_completed(),
+            status,
+            tokens: 0,
+            elapsed_secs: run.seconds as f64,
+        }],
+        total_findings: total,
+        confirmed_findings: confirmed,
+    };
+    let document = report::render(SchemaVersion::V2, &ctx, "fuzz", Some(&root), Some(&outcome));
     report::write_files(&document, folder, Some(&root), view, exports)
 }

@@ -120,6 +120,36 @@ pub(crate) fn as_recorded(finding: &Finding, looked: &mut Looked) -> Finding {
     recorded
 }
 
+/// What fuzz runs of the project confirmed and its code still is, for a report of the rules.
+pub(crate) fn of_fuzz_runs(root: &Path, reports: Option<&Path>, left_out: &mut Vec<String>) -> Vec<Finding> {
+    let mut looked = Looked::new(root.to_str(), reports);
+    let mut changed = 0;
+    let mut out = Vec::new();
+    for mut record in crate::agent::state::all_findings(root) {
+        crate::agent::finding::regrade_record(&mut record);
+        let Ok(kept) = serde_json::from_value::<Finding>(record) else { continue };
+        if kept.origin != Some(Origin::Fuzz) {
+            continue;
+        }
+        if still_counts(&kept, &mut looked) {
+            out.push(kept);
+        } else {
+            changed += 1;
+        }
+    }
+    note_of_fuzz_runs(root, changed, left_out);
+    out
+}
+
+fn note_of_fuzz_runs(root: &Path, changed: usize, left_out: &mut Vec<String>) {
+    let mut notes = crate::fuzz::finding::coverage(root);
+    if changed > 0 {
+        notes.push(format!("{changed} finding(s) of fuzz runs are not shown, because their code has changed since. Run `chennai fuzz run` again."));
+    }
+    notes.retain(|n| !left_out.contains(n));
+    left_out.extend(notes);
+}
+
 /// Add what the runs of the project at `root` reported to `findings`, which the rules made.
 /// `out_of_scope` are those of the rules that are not listed, which no run brings back.
 pub(crate) fn add_of_runs(
@@ -131,8 +161,9 @@ pub(crate) fn add_of_runs(
 ) {
     let records = crate::agent::state::all_findings(root);
     if records.is_empty() {
-        return;
+        return note_of_fuzz_runs(root, 0, left_out);
     }
+    let mut fuzzed = 0;
     let mut looked = Looked::new(root.to_str(), reports);
     let mut changed = 0;
     let mut own = FindingSet::default();
@@ -151,7 +182,10 @@ pub(crate) fn add_of_runs(
         }
         let as_listed = rules.is_some() && known_by_identity_only(&kept);
         if !as_listed && !still_counts(&kept, &mut looked) {
-            changed += usize::from(rules.is_none());
+            match kept.origin {
+                Some(Origin::Fuzz) => fuzzed += usize::from(rules.is_none()),
+                _ => changed += usize::from(rules.is_none()),
+            }
             continue;
         }
         match rules {
@@ -170,6 +204,7 @@ pub(crate) fn add_of_runs(
         triage::apply(&mut own, &[&decisions], root.to_str());
     }
     findings.extend(own.findings);
+    note_of_fuzz_runs(root, fuzzed, left_out);
     if changed > 0 {
         left_out.push(format!(
             "{changed} finding(s) of earlier audits are not shown, because their code has changed since or cannot be read. Run an audit again."

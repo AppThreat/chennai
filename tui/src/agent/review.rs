@@ -835,6 +835,7 @@ pub(crate) mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 1_000_000,
+            fuzz: false,
         };
         (ctx, seen)
     }

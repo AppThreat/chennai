@@ -24,9 +24,12 @@ pub enum Start {
     Bom,
     /// Of a pull request, a commit or a range, or with no words of the changes that are checked out.
     Review(String),
+    /// The page of the fuzz runs asks the person before it says that a run is allowed.
+    Fuzz { job: crate::fuzz::page::Job, allowed: bool },
 }
 
-const USAGE: &str = "use :run scan, :run audit [--budget N] [objective], :run patch, :run ask <question>, :run review [what] or :run bom";
+const USAGE: &str = "use :run scan, :run audit [--budget N] [objective], :run patch, :run ask <question>, :run review [what], \
+                     :run fuzz [target --allow-fuzz] or :run bom";
 
 /// What a line of the REPL asks of the workflows: `:run ...`, `:review ...` or `:workflows`. `None`
 /// for another line.
@@ -46,6 +49,9 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     if let Some(what) = line.strip_prefix(":review").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
         return Some(Ok(Request::Start(Start::Review(what.trim().into()))));
     }
+    if line == ":fuzz" || line == ":run fuzz" {
+        return Some(Ok(Request::Fuzz));
+    }
     if line == ":projects" {
         return Some(Ok(Request::Projects));
     }
@@ -63,6 +69,14 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
         "patch" if rest.is_empty() => Start::Patch,
         "bom" if rest.is_empty() => Start::Bom,
         "review" => Start::Review(rest.into()),
+        "fuzz" => {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let allowed = words.contains(&"--allow-fuzz");
+            let [target] = words.into_iter().filter(|w| *w != "--allow-fuzz").collect::<Vec<_>>()[..] else {
+                return Some(Err(USAGE.into()));
+            };
+            Start::Fuzz { job: crate::fuzz::page::Job::Run { target: target.into(), seconds: None }, allowed }
+        }
         "ask" if !rest.is_empty() => Start::Question(rest.into()),
         "audit" => {
             let (token_budget, objective) = match rest.strip_prefix("--budget ") {
@@ -221,7 +235,7 @@ impl Hub {
         if needs_model && !config.enabled {
             return Err("there is no key of a model; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into());
         }
-        if app.init_phase == InitPhase::Starting && !app.engine_slept && !matches!(what, Start::Bom | Start::Review(_)) {
+        if app.init_phase == InitPhase::Starting && !app.engine_slept && !matches!(what, Start::Bom | Start::Review(_) | Start::Fuzz { .. }) {
             return Err("the project is still being analyzed".into());
         }
         let root = driver.source_root().map(PathBuf::from).unwrap_or_else(|| session.path.clone());
@@ -244,6 +258,13 @@ impl Hub {
             Start::Review(target) => {
                 crate::reviews::Target::parse(&target)?;
                 Kind::Review(target.trim().into())
+            }
+            Start::Fuzz { job, allowed } => {
+                crate::fuzz::page::check(&job, allowed)?;
+                if !root.is_dir() {
+                    return Err("fuzzing needs the source code of the project".into());
+                }
+                Kind::Fuzz(job)
             }
         };
         self.next_workflow += 1;
@@ -308,12 +329,22 @@ impl Hub {
                     add(&[target]);
                 }
             }
+            Kind::Fuzz(_) => {}
         }
-        add(&[&"--reports-dir", &folder]);
+        if let Kind::Fuzz(job) = kind {
+            for word in job.args(&root.real_path().unwrap_or_else(|_| root.to_path_buf())) {
+                add(&[&word]);
+            }
+        }
+        // Writing a target makes no report, and neither does trying one input again.
+        let reports = !matches!(kind, Kind::Fuzz(job) if !job.reports());
+        if reports {
+            add(&[&"--reports-dir", &folder]);
+        }
         if let (Kind::Scan | Kind::Audit { .. }, Some(source)) = (kind, source) {
             add(&[&"--source", &source]);
         }
-        if let (false, Some(engine)) = (matches!(kind, Kind::Bom | Kind::Review(_)), engine) {
+        if let (false, Some(engine)) = (matches!(kind, Kind::Bom | Kind::Review(_) | Kind::Fuzz(_)), engine) {
             add(&[&"--engine", &engine]);
         }
         if matches!(kind, Kind::Scan | Kind::Audit { .. } | Kind::Question(_)) {
@@ -346,6 +377,13 @@ impl Hub {
             args.extend(model_options(config));
             environment = key_environment(config);
         }
+        if let (Kind::Fuzz(job), true) = (kind, config.enabled)
+            && job.asks_model()
+        {
+            let own = Config { role_models: Default::default(), role_efforts: Default::default(), ..config.clone() };
+            args.extend(model_options(&own));
+            environment = key_environment(config);
+        }
         Ok(Command { program, args, environment, context })
     }
 
@@ -374,7 +412,7 @@ impl Hub {
                 }
                 // A question is about the analysis that the session shows.
                 Kind::Question(_) => atom_of(&driver.app, false).map(|path| Atom { path, check: None }),
-                Kind::Patch(_) | Kind::Bom | Kind::Review(_) => None,
+                Kind::Patch(_) | Kind::Bom | Kind::Review(_) | Kind::Fuzz(_) => None,
             });
             self.workflows[at].start(atom, &self.waker);
             going += 1;
@@ -491,11 +529,12 @@ impl Hub {
         let said = self.with(i, |driver| {
             let context = driver.app.context.clone();
             context.run(|| match kind {
-                "scan" | "audit" => match Report::read(&folder.join("report.json")) {
+                "scan" | "audit" | "fuzz" => match Report::read(&folder.join("report.json")) {
                     Ok((report, _)) => {
                         let (added, updated) = driver.app.merge_findings(report.findings);
                         format!("{words}: {added} new and {updated} updated findings")
                     }
+                    Err(_) if kind == "fuzz" => format!("{words}; :fuzz shows it"),
                     Err(_) => words.clone(),
                 },
                 "bom" => {

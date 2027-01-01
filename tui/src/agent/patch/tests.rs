@@ -137,7 +137,7 @@ fn try_patches(proposals: Vec<Value>, review: fn(&Seen) -> Reply, test: Option<&
     let finding = get(&ctx, &id);
     let before = files(project.path());
     let out = tempfile::tempdir().unwrap();
-    let options = Options { max, test: test.map(String::from), test_timeout: Duration::from_secs(20) };
+    let options = Options { max, test: test.map(String::from), test_timeout: Duration::from_secs(20), fuzz: None };
     let outcome = run(&mut ctx, &finding, project.path(), out.path(), &options, &analyze).unwrap();
     assert_eq!(files(project.path()), before, "the project was changed");
     let seen = seen.lock().unwrap().clone();
@@ -360,7 +360,7 @@ def show():
     let id = finding_at(&ctx, "app.py", (7, 8), "CWE-78", ProofState::Proven, "framework-input");
     let finding = get(&ctx, &id);
     let out = tempfile::tempdir().unwrap();
-    let options = Options { max: 3, test: None, test_timeout: Duration::from_secs(1) };
+    let options = Options { max: 3, test: None, test_timeout: Duration::from_secs(1), fuzz: None };
     let outcome = run(&mut ctx, &finding, project.path(), out.path(), &options, &analyze).unwrap();
     assert!(outcome.shown_before);
     let states: Vec<_> = outcome.patches.iter().map(|p| (p.state, p.checks.path)).collect();
@@ -370,4 +370,63 @@ def show():
         "{:#?}",
         outcome.patches
     );
+}
+
+/// A copy of the Go sample with what a run found in it.
+fn fuzzed(name: &str) -> (tempfile::TempDir, Finding) {
+    use crate::fuzz::{run, store};
+    let project = tempfile::tempdir().unwrap();
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-data/fuzz/go/planted");
+    copy_project(&sample, project.path()).unwrap();
+    let root = project.path().real_path().unwrap();
+    let mut asked = run::Options { seed: Some(1), ..Default::default() };
+    asked.limits.seconds = 2;
+    let target = store::load(&root, "files").unwrap();
+    let new = run::begin(&target, &asked);
+    let new = run::go(&root, target, new, &asked, &Default::default(), &mut |_, _| {}).unwrap();
+    let all = crate::fuzz::finding::said(&root, &new);
+    let finding = all.findings.into_iter().find(|f| f.title.contains(name)).unwrap();
+    (project, finding)
+}
+
+const CHECK: &str = "\t\t\tif int(index) >= len(folders) {";
+
+/// A patch of the Go sample, with a test that reads the input of the case.
+fn go_patch(check: &str, test: bool) -> Value {
+    let mut edits = vec![json!({"file": "pkgdb.go", "old": CHECK, "new": check})];
+    if test {
+        let input = "PKG1\\x01\\x00\\x00\\x00\\x0e\\x00\\x00\\x00\\x01a\\x00\\x00\\x00\\x00\\x01\\x00\\x01\\xfe\\xff\\xff\\xff\\x00";
+        edits.push(json!({"file": "pkgdb_test.go", "old": "", "new": format!(
+            "package pkgdb\n\nimport \"testing\"\n\nfunc TestNegativeFolder(t *testing.T) {{\n\tif _, err := ParseFiles([]byte(\"{input}\")); err == nil {{\n\t\tt.Fatal(\"no error\")\n\t}}\n}}\n"
+        )}));
+    }
+    json!({"title": "A fix", "explanation": "Because.", "edits": edits, "test_command": "go test . -run '^TestNegativeFolder$'"})
+}
+
+/// Needs docker or podman with the image golang: `cargo test --lib -- --ignored a_fix_of_a_fuzz_finding`.
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn a_fix_of_a_fuzz_finding_is_tried_with_its_input() {
+    let (project, finding) = fuzzed("Panic");
+    let good = "\t\t\tif index < 0 || int(index) >= len(folders) {";
+    let only_one = "\t\t\tif index == -1 || int(index) >= len(folders) {";
+    let proposals = vec![go_patch(good, true), go_patch(good, false), go_patch(only_one, true)];
+    let accept: fn(&Seen) -> Reply = |_| {
+        Reply::Call("review_patch", json!({"verdict": "accept", "reason": "Read it.", "citations": [{"file": "pkgdb.go", "line": 76}]}))
+    };
+    let (mut ctx, seen) = ctx(Some(project.path()), script(proposals, accept));
+    let before = files(project.path());
+    let out = tempfile::tempdir().unwrap();
+    let mut asked = crate::fuzz::run::Options::default();
+    asked.limits.seconds = 3;
+    let options = Options { max: 3, test: None, test_timeout: Duration::from_secs(1), fuzz: Some(asked) };
+    let none = |_: &Path, _: &Path| -> Result<Analysis, String> { Err("no analyzer".into()) };
+    let outcome = run(&mut ctx, &finding, project.path(), out.path(), &options, &none).unwrap();
+    assert_eq!(files(project.path()), before, "the project was changed");
+    let states: Vec<State> = outcome.patches.iter().map(|p| p.state).collect();
+    assert_eq!(states, [State::Verified, State::Reviewed, State::Rejected], "{:#?}", outcome.patches);
+    assert!(outcome.patches[2].reasons[0].contains("regression test fails") || outcome.patches[2].reasons[0].contains("still fail"));
+    assert!(outcome.shown_before);
+    let text = format!("{:?}", seen.lock().unwrap()[0].messages.iter().map(|m| format!("{m:?}")).collect::<String>());
+    assert!(text.contains("The input in hex") && text.contains("index out of range"), "{text}");
 }

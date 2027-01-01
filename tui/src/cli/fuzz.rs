@@ -95,7 +95,7 @@ fn limits(o: &FuzzRun) -> Limits {
 fn model(project: &Path, o: &FuzzModel) -> Option<AgentCtx> {
     let mut config = Config::load_with_base_url(
         o.provider.as_deref(), o.model.as_deref(), o.api_key.as_deref(), o.base_url.as_deref(),
-        false, o.effort.as_deref(), false, None, None, Some(o.token_budget),
+        o.no_thinking, o.effort.as_deref(), false, None, None, Some(o.token_budget),
     );
     config.role_models = Default::default();
     if !config.enabled {
@@ -214,6 +214,7 @@ fn asked(o: &FuzzRun) -> run::Options {
         limits: limits(o),
         no_native: o.no_native,
         inputs: o.input.clone(),
+        ..Default::default()
     }
 }
 
@@ -243,7 +244,17 @@ fn go(project: &Path, target: store::Target, new: Run, o: &FuzzRun, asked: &run:
         eprintln!();
     }
     let run = result.unwrap_or_else(|why| refuse(&why));
-    chennai::fuzz::finding::said(project, &run);
+    let set = chennai::fuzz::finding::said(project, &run);
+    if run.state != State::Paused {
+        let folder = match &o.reports_dir {
+            Some(folder) => places::resolved(folder),
+            None => store::run_folder(project, &run.target, &run.id).join("report"),
+        };
+        std::fs::create_dir_all(&folder)?;
+        for message in chennai::fuzz::finding::write_report(project, &run, &folder, &Default::default(), &o.export) {
+            eprintln!("[fuzz] {message}");
+        }
+    }
     if o.json {
         print(&json!(run));
     } else {
@@ -257,16 +268,17 @@ fn go(project: &Path, target: store::Target, new: Run, o: &FuzzRun, asked: &run:
         processes::exit(130);
     }
     if let Some(at_least) = o.fail_on
-        && fails(&run, at_least)
+        && fails(&set, at_least)
     {
         processes::exit(1);
     }
     Ok(())
 }
 
-fn fails(run: &Run, at_least: MinSeverity) -> bool {
+/// What a person set aside does not count, as in a scan.
+fn fails(set: &agent::finding::FindingSet, at_least: MinSeverity) -> bool {
     let least: agent::finding::Severity = at_least.into();
-    run.confirmed().any(|f| words::severity(f, false) <= least)
+    set.findings.iter().any(|f| f.asserted && f.severity <= least)
 }
 
 fn list_targets(project: &Path, since: Option<&str>, no_analysis: bool, engine: Option<&str>, all: bool, as_json: bool) -> Outcome {
@@ -275,7 +287,7 @@ fn list_targets(project: &Path, since: Option<&str>, no_analysis: bool, engine: 
     });
     let mut note = None;
     let reach = if no_analysis {
-        Default::default()
+        targets::known_reach(project)
     } else {
         begin(project);
         let _recording = session::Recording::start(project, &chennai::startup::default_reports_dir(project));
@@ -413,6 +425,9 @@ fn repeat(project: &Path, what: &str, target: Option<&str>, times: u32, o: &Fuzz
     } else {
         let (ran, ..) = &all[0];
         println!("It does not fail. The program ended with {} after {} ms.", agent::markdown::visible(&ran.exit), ran.milliseconds);
+        if known.is_some() {
+            println!("The next run of {name} tries it again and then takes it off the findings.");
+        }
     }
     if failed > 0 {
         processes::exit(1);
@@ -454,12 +469,7 @@ fn show(project: &Path, what: Option<&str>, as_json: bool) -> Outcome {
             print(&json!({ "run": run.id, "target": run.target, "result": found }));
             return Ok(());
         }
-        print!("{}", words::result(project, &run, &found));
-        println!("\n{}", found.output);
-        for place in &found.stack {
-            let line = place.line.map_or(String::new(), |l| format!(":{l}"));
-            println!("  {} {}{line}{}", place.function, place.file, place.package.as_ref().map_or(String::new(), |p| format!(" of {p}")));
-        }
+        print!("{}", words::whole(project, &run, &found, usize::MAX));
         return Ok(());
     }
     let run = store::find_run(project, what).unwrap_or_else(|e| refuse(&e));

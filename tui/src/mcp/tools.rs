@@ -279,6 +279,12 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         tools.push(prove_tool("prove_bypass", agent::tools::run_bypass_tool()));
         tools.push(prove_tool("prove_access", agent::tools::run_access_tool()));
     }
+    for fuzz in crate::fuzz::client::tools(options.fuzz) {
+        let name = fuzz["name"].as_str().unwrap_or_default();
+        let required: Vec<&str> = fuzz["input_schema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let reads = matches!(name, "fuzz_targets" | "fuzz_results");
+        tools.push(tool(name, fuzz["description"].as_str().unwrap_or_default(), fuzz["input_schema"]["properties"].clone(), &required, reads));
+    }
     if options.eval {
         let mut evaluate = tool(
             "evaluate",

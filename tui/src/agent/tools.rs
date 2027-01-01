@@ -9,13 +9,15 @@ use serde_json::{json, Value};
 /// The tools a session offers: atom's when an atom is open, the loaded backend's, and the shared
 /// ones.
 pub fn session_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
-    match (ctx.engine.is_some(), ctx.backend.as_ref()) {
+    let mut tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
         // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
         (true, Some(backend)) => atom_plus_backend_tool_definitions(backend),
         (false, Some(backend)) => backend_tool_definitions(backend),
         (true, None) => all_tool_definitions(),
         (false, None) => non_atom_tool_definitions(),
-    }
+    };
+    tools.append(&mut crate::fuzz::client::tools(ctx.fuzz));
+    tools
 }
 
 /// Return the tool definitions for a given backend (shell + backend-specific).

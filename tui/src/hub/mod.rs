@@ -74,6 +74,8 @@ pub enum Request {
     Start(Start),
     /// Compare the latest run with the one before it, or the saved report with this file.
     Compare(Option<String>),
+    /// Show the fuzz targets and runs.
+    Fuzz,
     /// Show the workflows.
     Workflows,
     /// Choose the theme with this name, or show the picker.
@@ -861,6 +863,11 @@ impl Hub {
             "compare runs".into(),
             "What a scan or audit found that the one before it did not (:compare, d in the workflows)".into(),
             Request::Compare(None),
+        ));
+        entries.push((
+            "fuzz".into(),
+            "Readers of input that are worth fuzzing, and the runs with what they found (:fuzz)".into(),
+            Request::Fuzz,
         ));
         entries.push((
             "all projects".into(),

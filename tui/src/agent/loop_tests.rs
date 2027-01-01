@@ -52,6 +52,7 @@ fn context(provider: Recorder, cancel: Arc<AtomicBool>, root: &std::path::Path) 
         max_subagents: 8,
         turn_budget: 80,
         token_budget: 256_000,
+        fuzz: false,
     }
 }
 

@@ -85,6 +85,10 @@ pub struct Args {
     /// `conversations = false` in the config file does the same.
     #[arg(long)]
     pub no_conversations: bool,
+    /// Let the agent write fuzz targets and run them, in containers without a network. The code of
+    /// the project runs there. Only this option allows it.
+    #[arg(long)]
+    pub allow_fuzz: bool,
     /// Use the orchestrator loop: the agent delegates analysis to focused
     /// sub-agents with isolated contexts, then synthesizes their results.
     #[arg(long, default_value_t = false)]
@@ -155,6 +159,9 @@ pub enum SetupCommand {
         /// Let the agents run tests that they write, in containers, to prove a finding.
         #[arg(long, conflicts_with_all = ["remove", "list"])]
         allow_exploits: bool,
+        /// Let the agents write fuzz targets and run them, in containers without a network.
+        #[arg(long, conflicts_with_all = ["remove", "list"])]
+        allow_fuzz: bool,
         /// A directory whose projects the agents may open (repeatable). The default is the directory
         /// in which an agent starts the server, mostly that of the project.
         #[arg(long, conflicts_with_all = ["remove", "list"])]
@@ -525,6 +532,11 @@ pub enum CliCommand {
         #[arg(long, requires = "test_command", default_value_t = 600,
               value_parser = clap::value_parser!(u64).range(1..=7200))]
         test_timeout: u64,
+        /// For a finding of a fuzz run: try each patch in a container without a network, with the input,
+        /// all earlier inputs, a new run of a minute and the regression test of the patch. It executes
+        /// the code of the project.
+        #[arg(long, default_value_t = false)]
+        allow_fuzz: bool,
         /// Directory for the patches and, without --report, of the report.
         #[arg(long)]
         reports_dir: Option<PathBuf>,
@@ -663,6 +675,10 @@ pub enum CliCommand {
         /// The one image for those tests. The default is any official image that is present.
         #[arg(long, value_name = "NAME", requires = "allow_exploits")]
         exploit_image: Option<String>,
+        /// Let the client write fuzz targets and run them, in containers without a network. The
+        /// project is mounted read-only.
+        #[arg(long, default_value_t = false)]
+        allow_fuzz: bool,
         /// Path to the chennai-engine binary.
         #[arg(long)]
         engine: Option<String>,
@@ -1211,7 +1227,7 @@ pub enum FuzzCommand {
         /// The name of a target or of its function, or what to test in your own words.
         target: String,
         /// Project directory (default: cwd).
-        #[arg(default_value = ".")]
+        #[arg(long, default_value = ".")]
         path: PathBuf,
         /// Ask no model, also when there is a key for one.
         #[arg(long, default_value_t = false)]
@@ -1290,7 +1306,7 @@ pub enum FuzzCommand {
     /// List the runs.
     List {
         /// Project directory (default: cwd).
-        #[arg(default_value = ".")]
+        #[arg(long, default_value = ".")]
         path: PathBuf,
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -1355,6 +1371,12 @@ pub struct FuzzRun {
     /// A file to try as it is, beside the cases. Can be given more than once.
     #[arg(long, value_name = "FILE")]
     pub input: Vec<PathBuf>,
+    /// Directory for a report of the run, beside what is kept in .chen/fuzz.
+    #[arg(long, value_name = "DIR")]
+    pub reports_dir: Option<PathBuf>,
+    /// Also write these exports of the findings: sarif, vdr (CycloneDX), advisory and html.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub export: Vec<ExportFormat>,
     /// End with status 1 if a confirmed result is at least this severe.
     #[arg(long, value_enum, value_name = "SEVERITY")]
     pub fail_on: Option<MinSeverity>,
@@ -1380,6 +1402,9 @@ pub struct FuzzModel {
     /// Custom API base URL.
     #[arg(long)]
     pub base_url: Option<String>,
+    /// Omit the `thinking` block from the request, for endpoints that do not know it.
+    #[arg(long, default_value_t = false)]
+    pub no_thinking: bool,
     /// Reasoning effort: low, medium, high, xhigh or max.
     #[arg(long)]
     pub effort: Option<String>,

@@ -38,7 +38,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         | CliCommand::AgentPane { .. } => {
             unreachable!("handled before the other commands")
         }
-        CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_exploits, allow_dir, remove, list, dry_run }) } => {
+        CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_exploits, allow_fuzz, allow_dir, remove, list, dry_run }) } => {
             let mut arguments = Vec::new();
             for dir in allow_dir {
                 let dir = dir.real_path().map_err(|e| format!("--allow-dir {}: {e}", dir.display()))?;
@@ -49,6 +49,9 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             }
             if *allow_exploits {
                 arguments.push("--allow-exploits".into());
+            }
+            if *allow_fuzz {
+                arguments.push("--allow-fuzz".into());
             }
             // Written only when it is named here. The server reads the config file itself.
             if let Some(dir) = places::work_dir().filter(|_| work_dir.is_some()) {
@@ -322,6 +325,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             max_patches,
             test_command,
             test_timeout,
+            allow_fuzz,
             reports_dir,
             engine,
             token_budget,
@@ -347,6 +351,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 max: *max_patches as usize,
                 test: test_command.clone(),
                 test_timeout: std::time::Duration::from_secs(*test_timeout),
+                fuzz: allow_fuzz.then(Default::default),
             };
             write_patches(
                 finding, &path, report.as_deref(), reports_dir.as_deref(), engine.as_deref(), &config,
@@ -385,7 +390,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 reports_dir,
             })
         }
-        CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, allow_exploits, exploit_image, engine } => {
+        CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, allow_exploits, exploit_image, allow_fuzz, engine } => {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };
             let allowed: Result<Vec<PathBuf>, String> = dirs
                 .iter()
@@ -397,6 +402,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 eval: *allow_eval,
                 exploits: *allow_exploits,
                 exploit_image: exploit_image.clone(),
+                fuzz: *allow_fuzz,
                 engine: engine.clone(),
             };
             // Each project that is opened names itself.
