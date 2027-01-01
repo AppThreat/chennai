@@ -66,6 +66,28 @@ pub fn escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
 }
 
+/// Write a file that is read on the host. The program under test can write into the same folder, so
+/// whatever it put at that name goes first, and no link is followed.
+fn put(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|there| there.is_dir()) {
+        fs::remove_dir_all(path)?;
+    }
+    // A new file that takes the place of the old one. Opening the name right after a link there was
+    // removed still met the link on a folder that the host shares.
+    for n in 0.. {
+        let new = path.with_file_name(format!("new-{n}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&new) {
+            Ok(mut file) => {
+                file.write_all(bytes.as_ref())?;
+                return fs::rename(&new, path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
 fn say(parts: &[&str]) {
     let line: Vec<String> = parts.iter().map(|p| escaped(p)).collect();
     let mut out = std::io::stdout().lock();
@@ -333,8 +355,7 @@ impl Plan {
             let mut frames = Vec::new();
             // What a program says when it is asked where it is.
             if let Some(said) = ran.output.find("SIGQUIT: quit") {
-                let text = format!("panic: stopped\n{}", &ran.output[said..]);
-                frames = failure::read(&text, Ended { exit: Some(2), signal: None }).map(|f| f.frames).unwrap_or_default();
+                frames = failure::go_asked(&ran.output[said..]);
             } else if ran.output.contains("AddressSanitizer: ABRT") {
                 frames = failure::read(&ran.output, ran.ended).map(|f| f.frames).unwrap_or_default();
             }
@@ -372,7 +393,7 @@ impl Plan {
     /// Put `bytes` where the program finds them, as input `name`.
     fn place(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
         let path = self.inputs.join(format!("{name}{}", self.ending));
-        let written = if self.go && !self.go_type.is_empty() { fs::write(&path, go_corpus(bytes, &self.go_type)) } else { fs::write(&path, bytes) };
+        let written = if self.go && !self.go_type.is_empty() { put(&path, go_corpus(bytes, &self.go_type)) } else { put(&path, bytes) };
         written.map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }
@@ -440,9 +461,9 @@ fn each(plan: &Plan) -> Result<(), String> {
             let (ran, failure) = plan.one(&bytes)?;
             let kept = format!("{number}-{time}");
             if plan.keep_stdout {
-                fs::write(plan.out.join(format!("{kept}.stdout")), &ran.stdout).map_err(|e| format!("{kept}: {e}"))?;
+                put(&plan.out.join(format!("{kept}.stdout")), &ran.stdout).map_err(|e| format!("{kept}: {e}"))?;
             }
-            fs::write(plan.out.join(format!("{kept}.output")), &ran.output).map_err(|e| format!("{kept}: {e}"))?;
+            put(&plan.out.join(format!("{kept}.output")), &ran.output).map_err(|e| format!("{kept}: {e}"))?;
             tell("ran", &number.to_string(), plan, &ran, failure.as_ref(), &kept);
         }
     }
@@ -563,7 +584,7 @@ fn many(plan: &Plan) -> Result<(), String> {
                     let input = number + n as u64;
                     let kept = format!("m-{input}");
                     let write =
-                        |name: String, bytes: &[u8]| fs::write(plan.out.join(name), bytes).map_err(|e| format!("{kept}: {e}"));
+                        |name: String, bytes: &[u8]| put(&plan.out.join(name), bytes).map_err(|e| format!("{kept}: {e}"));
                     write(kept.clone(), bytes)?;
                     write(format!("{kept}.output"), ran.output.as_bytes())?;
                     tell("found", &input.to_string(), plan, &ran, Some(&failure), &kept);
@@ -602,7 +623,7 @@ fn minimize(plan: &Plan) -> Result<(), String> {
     let mut fails = |bytes: &[u8]| -> Result<bool, String> {
         tried += 1;
         let (_, failure) = plan.one(bytes)?;
-        Ok(failure.is_some_and(|f| plan.signature(&f) == plan.signature))
+        Ok(failure.is_some_and(|f| failure::same(&plan.signature(&f), &plan.signature)))
     };
     if !fails(&best)? {
         say(&["end", "gone"]);
@@ -645,9 +666,9 @@ fn minimize(plan: &Plan) -> Result<(), String> {
         size = if size == 1 { 0 } else { size.div_ceil(2) };
     }
     let out = plan.out.join("minimized");
-    fs::write(&out, &best).map_err(|e| format!("{}: {e}", out.display()))?;
+    put(&out, &best).map_err(|e| format!("{}: {e}", out.display()))?;
     let (ran, failure) = plan.one(&best)?;
-    fs::write(plan.out.join("minimized.output"), &ran.output).map_err(|e| e.to_string())?;
+    put(&plan.out.join("minimized.output"), &ran.output).map_err(|e| e.to_string())?;
     tell("found", &tried.to_string(), plan, &ran, failure.as_ref(), "minimized");
     say(&["end", if Instant::now() < end { "done" } else { "time" }]);
     Ok(())

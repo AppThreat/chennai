@@ -72,6 +72,13 @@ pub struct Failure {
     pub frames: Vec<Frame>,
 }
 
+/// Whether two signatures are of one failure, for the same input. A program that hangs does not always
+/// get to say where it is.
+pub fn same(one: &str, other: &str) -> bool {
+    let nameless = |s: &str| s == "hang||";
+    one == other || (one.starts_with("hang|") && other.starts_with("hang|") && (nameless(one) || nameless(other)))
+}
+
 const MAX_FRAMES: usize = 64;
 const MAX_SUMMARY: usize = 300;
 /// The frames that tell failures apart.
@@ -278,6 +285,25 @@ fn without_hash(function: &str) -> String {
     }
 }
 
+/// Where a Go program is that was asked to stop: the goroutine that works, and then the one that the
+/// program began with, which names the function that was entered. Those of Go itself are left out.
+pub fn go_asked(output: &str) -> Vec<Frame> {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut all: Vec<(bool, Vec<Frame>)> = Vec::new();
+    for (at, line) in lines.iter().enumerate().filter(|(_, l)| l.starts_with("goroutine ")) {
+        let frames = go_frames(&lines[at..]);
+        if frames.iter().any(|f| !f.file.contains("/src/runtime/")) {
+            let state = line.rsplit_once('[').map_or("", |(_, s)| s);
+            all.push((["running", "runnable", "syscall"].iter().any(|s| state.starts_with(s)), frames));
+        }
+    }
+    let busy = all.iter().position(|(busy, _)| *busy).filter(|at| *at > 0);
+    let mut out = busy.map(|at| all[at].1.clone()).unwrap_or_default();
+    out.extend(all.into_iter().next().map(|(_, frames)| frames).unwrap_or_default());
+    out.truncate(MAX_FRAMES);
+    out
+}
+
 /// The function with its arguments on one line, and the file on the next, which begins with a tab.
 fn go_frames(lines: &[&str]) -> Vec<Frame> {
     let Some(at) = lines.iter().position(|l| l.starts_with("goroutine ")) else { return Vec::new() };
@@ -455,6 +481,22 @@ mod tests {
         assert_eq!(failure.signature(own), other.signature(own));
         let other = read(&text.replace("InstalledFileNames", "Files"), EXIT).unwrap();
         assert_ne!(failure.signature(own), other.signature(own));
+    }
+
+    #[test]
+    fn a_go_program_that_hangs_says_where_it_works_and_where_it_was_entered() {
+        let text = "SIGQUIT: quit\nPC=0x9 m=0\n\ngoroutine 0 gp=0x2 [idle]:\nruntime.futex(0x1)\n\t/usr/local/go/src/runtime/sys.s:665 +0x1c\n\n\
+                    goroutine 1 gp=0x1 m=nil [chan receive]:\nruntime.gopark(0x1)\n\t/usr/local/go/src/runtime/proc.go:474 +0xb8\n\
+                    app.ReadFile({0x1, 0x2})\n\t/work/src/app/app.go:16 +0x60 fp=0x12\n\n\
+                    goroutine 6 gp=0x3 m=nil [runnable]:\ndb.slice(0x1)\n\t/work/src/db/db.go:40 +0x60\ncreated by db.Read in goroutine 1\n\t/work/src/db/db.go:67 +0x80\n";
+        let frames = go_asked(text);
+        assert_eq!(frames[0].function, "db.slice");
+        let failure = Failure { kind: Kind::Hang, summary: String::new(), frames };
+        assert_eq!(failure.signature(own), "hang||app.ReadFile");
+        // The same when the first goroutine happens to be the one at work.
+        let frames = go_asked(&text.replace("[chan receive]", "[running]").replace("[runnable]", "[chan send]"));
+        assert_eq!(Failure { frames, ..failure }.signature(own), "hang||app.ReadFile");
+        assert!(go_asked("goroutine [").is_empty());
     }
 
     #[test]

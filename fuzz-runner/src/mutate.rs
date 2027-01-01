@@ -139,7 +139,7 @@ pub fn mutate(bases: &[Base], seed: u64, number: u64) -> Vec<u8> {
 
 fn change(base: &Base, bases: &[Base], out: &mut Vec<u8>, rng: &mut Rng) {
     let Some(field) = base.place(rng).filter(|f| f.at < out.len()) else {
-        out.push(rng.next() as u8);
+        out.push(rng.draw() as u8);
         return;
     };
     let width = if field.named && matches!(field.length, 1 | 2 | 4 | 8) { field.length } else { *rng.pick(&[1, 2, 4, 4, 8]) };
@@ -165,7 +165,7 @@ fn change(base: &Base, bases: &[Base], out: &mut Vec<u8>, rng: &mut Rng) {
         }
         16 => {
             if let Some(byte) = out.get_mut(field.at) {
-                *byte = rng.next() as u8;
+                *byte = rng.draw() as u8;
             }
         }
         17 => out.truncate(rng.below(out.len())),
@@ -265,8 +265,8 @@ mod tests {
         let seen: std::collections::BTreeSet<Vec<u8>> =
             (0..20_000).map(|n| mutate(&bases, 3, n)).filter(|o| o.len() > 8).map(|o| o[4..8].to_vec()).collect();
         for value in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
-            assert!(seen.contains(&value.to_be_bytes().to_vec()), "{value:x} big");
-            assert!(seen.contains(&value.to_le_bytes().to_vec()), "{value:x} little");
+            assert!(seen.contains(value.to_be_bytes().as_slice()), "{value:x} big");
+            assert!(seen.contains(value.to_le_bytes().as_slice()), "{value:x} little");
         }
     }
 
