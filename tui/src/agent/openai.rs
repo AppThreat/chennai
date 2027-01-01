@@ -34,6 +34,8 @@ pub struct OpenAIProvider {
     settings: ModelSettings,
     /// Set when the endpoint refused `reasoning_effort`, which not every model takes.
     without_effort: AtomicBool,
+    /// Set when it refused [`REASONING_MAX_TOKENS`].
+    short: AtomicBool,
 }
 
 impl OpenAIProvider {
@@ -41,7 +43,7 @@ impl OpenAIProvider {
         let base_url = base_url.unwrap_or_else(|| "https://api.openai.com".into());
         let base_url = normalize_base_url(&base_url);
         let settings = ModelSettings { model: model.clone(), ..Default::default() };
-        OpenAIProvider { api_key, model, base_url, settings, without_effort: AtomicBool::new(false) }
+        OpenAIProvider { api_key, model, base_url, settings, without_effort: AtomicBool::new(false), short: AtomicBool::new(false) }
     }
 
     pub fn with_settings(mut self, settings: ModelSettings) -> Self {
@@ -75,6 +77,9 @@ impl LlmProvider for OpenAIProvider {
         if self.without_effort.load(Ordering::Relaxed) {
             remove_effort(&mut body);
         }
+        if self.short.load(Ordering::Relaxed) {
+            body[MAX_TOKENS] = json!(asked_tokens(req));
+        }
         let mut body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
 
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -98,13 +103,17 @@ impl LlmProvider for OpenAIProvider {
             {
                 Ok(mut resp) => {
                     let status = resp.status().as_u16();
-                    if status == 400 && body.get(EFFORT).is_some() {
+                    if status == 400 {
                         let text = resp.body_mut().read_to_string().unwrap_or_default();
-                        if !text.contains("reasoning") {
+                        if text.contains("max_tokens") && body[MAX_TOKENS] != json!(asked_tokens(req)) {
+                            self.short.store(true, Ordering::Relaxed);
+                            body[MAX_TOKENS] = json!(asked_tokens(req));
+                        } else if text.contains("reasoning") && body.get(EFFORT).is_some() {
+                            self.without_effort.store(true, Ordering::Relaxed);
+                            remove_effort(&mut body);
+                        } else {
                             return Err(ProviderError::Api { status, body: text });
                         }
-                        self.without_effort.store(true, Ordering::Relaxed);
-                        remove_effort(&mut body);
                         body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
                         continue;
                     }
@@ -144,6 +153,16 @@ impl LlmProvider for OpenAIProvider {
 /// How much a model reasons before it answers.
 const EFFORT: &str = "reasoning_effort";
 
+const MAX_TOKENS: &str = "max_tokens";
+
+/// The output limit from the effort `high` on. Reasoning counts as output, and at such an effort it can take more
+/// than the answer is allowed to.
+const REASONING_MAX_TOKENS: u32 = 128_000;
+
+fn asked_tokens(req: &TurnRequest) -> u32 {
+    req.max_tokens.max(DEFAULT_MAX_TOKENS)
+}
+
 fn remove_effort(body: &mut Value) {
     if let Some(body) = body.as_object_mut() {
         body.remove(EFFORT);
@@ -155,7 +174,8 @@ pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
 
     body.insert("model".into(), json!(req.model.unwrap_or(model)));
-    body.insert("max_tokens".into(), json!(req.max_tokens.max(DEFAULT_MAX_TOKENS)));
+    let reasons = !req.no_thinking && matches!(req.effort, "high" | "xhigh" | "max");
+    body.insert(MAX_TOKENS.into(), json!(if reasons { asked_tokens(req).max(REASONING_MAX_TOKENS) } else { asked_tokens(req) }));
     body.insert("stream".into(), json!(true));
     // Without it some models reason until their output limit is reached, and nothing of that is an answer.
     let effort = if req.no_thinking { "none" } else if req.effort.is_empty() { "medium" } else { req.effort };
@@ -455,6 +475,7 @@ mod tests {
         let body = build_request_body(&req, "gpt-4o");
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(body["reasoning_effort"], "high");
+        assert_eq!(body["max_tokens"], 128_000);
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[0]["content"], "GROUNDING RULES");
         assert_eq!(messages[1]["role"], "user");
@@ -478,19 +499,20 @@ mod tests {
         let body = build_request_body(&req, "gpt-4o");
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["reasoning_effort"], "medium");
+        assert_eq!(body["max_tokens"], 16000);
         let body = build_request_body(&TurnRequest { no_thinking: true, ..req }, "gpt-4o");
         assert_eq!(body["reasoning_effort"], "none");
     }
 
     #[test]
-    fn an_endpoint_that_refuses_the_effort_is_asked_without_it() {
+    fn an_endpoint_that_refuses_the_effort_or_the_length_is_asked_without_it() {
         use super::super::provider::Message;
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let mut asked = Vec::new();
-            for _ in 0..3 {
+            for _ in 0..4 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let (mut length, mut line) = (0, String::new());
@@ -503,9 +525,11 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
-                let has = body.get("reasoning_effort").is_some();
-                asked.push(has);
-                let (status, text) = if has {
+                let (has, long) = (body.get("reasoning_effort").is_some(), body["max_tokens"] == 128_000);
+                asked.push((long, has));
+                let (status, text) = if long {
+                    ("400 Bad Request", "{\"error\":\"max_tokens is too large\"}".to_string())
+                } else if has {
                     ("400 Bad Request", "{\"error\":\"unknown parameter reasoning_effort\"}".to_string())
                 } else {
                     ("200 OK", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n".to_string())
@@ -521,11 +545,11 @@ mod tests {
         let provider = OpenAIProvider::new("key".into(), "m".into(), Some(address));
         let cancel = AtomicBool::new(false);
         let messages = vec![Message::user("hello")];
-        let req = TurnRequest { system: "", tools: &[], messages: &messages, max_tokens: 100, no_thinking: false, effort: "low", model: None, cancel: &cancel };
+        let req = TurnRequest { system: "", tools: &[], messages: &messages, max_tokens: 100, no_thinking: false, effort: "max", model: None, cancel: &cancel };
         for _ in 0..2 {
             assert!(provider.stream_turn(&req, &mut Silent).is_ok());
         }
-        assert_eq!(server.join().unwrap(), [true, false, false]);
+        assert_eq!(server.join().unwrap(), [(true, true), (false, true), (false, false), (false, false)]);
     }
 
     #[test]
