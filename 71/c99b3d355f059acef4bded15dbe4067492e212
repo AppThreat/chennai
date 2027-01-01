@@ -1,0 +1,58 @@
+docs/images/terminal-fuzz.svg
+  s_82116b7ae85d2f::t_c9da2987ceea42 1-437
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_def553756599f5 1-144
+ci/check_settings.py
+  s_82116b7ae85d2f::t_def553756599f5 32
+docs/lessons/fuzz-a-reader.md
+  s_82116b7ae85d2f::t_def553756599f5 1-124
+docs/lessons/review-a-change.md
+  s_82116b7ae85d2f::t_def553756599f5 147-149
+docs/configuration.md
+  s_82116b7ae85d2f::t_def553756599f5 112,131,146
+docs/agents.md
+  s_82116b7ae85d2f::t_def553756599f5 40,79
+  s_82116b7ae85d2f::t_377e63f4b9029c 80
+docs/lessons/fuzz-sample/testdata/one.lbl
+  s_82116b7ae85d2f::t_bcda55bbe78210 1
+docs/desktop.md
+  s_82116b7ae85d2f::t_def553756599f5 308-315
+docs/sandbox.md
+  s_82116b7ae85d2f::t_def553756599f5 115
+docs/audit.md
+  s_82116b7ae85d2f::t_def553756599f5 351-354
+docs/lessons/fuzz-sample/labels.go
+  s_82116b7ae85d2f::t_bcda55bbe78210 1-34
+docs/project-files.md
+  s_82116b7ae85d2f::t_def553756599f5 98-100,107-108
+  s_82116b7ae85d2f::t_7928265e2d04da 109
+README.md
+  s_82116b7ae85d2f::t_def553756599f5 98,170
+docs/lessons/fuzz-sample/go.mod
+  s_82116b7ae85d2f::t_bcda55bbe78210 1-3
+docs/reports.md
+  s_82116b7ae85d2f::t_def553756599f5 48-51
+docs/development.md
+  s_82116b7ae85d2f::t_def553756599f5 19-21,32-36
+  s_82116b7ae85d2f::t_45a958bf30a54b 37
+docs/terminal.md
+  s_82116b7ae85d2f::t_def553756599f5 87-104,212
+docs/README.md
+  s_82116b7ae85d2f::t_def553756599f5 17,32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "71c99b3d355f059acef4bded15dbe4067492e212",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
