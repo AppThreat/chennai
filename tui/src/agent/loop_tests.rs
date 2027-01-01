@@ -550,7 +550,9 @@ fn a_reply_that_reached_the_output_limit_is_continued() {
         let expected = if refuses { StageStatus::Truncated } else { StageStatus::Completed };
         assert_eq!(result.status, expected);
         let openai = openai.lock().unwrap();
-        assert!(openai[1]["max_tokens"].as_u64() > openai[0]["max_tokens"].as_u64());
+        // At a high effort the first request has the most already.
+        let limit = |n: usize| openai[n]["max_tokens"].as_u64().unwrap();
+        assert!(limit(1) > limit(0) || limit(0) >= 128_000);
         assert!(texts(&bodies.lock().unwrap()[1]).iter().any(|t| t.starts_with("## Reply cut off")));
     }
 }

@@ -234,7 +234,17 @@ pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut messages: Vec<Value> = Vec::new();
     let mut last_role = "";
     for msg in req.messages.iter().filter(|m| m.role != "system") {
-        let anthropic_msg = message_to_anthropic(msg);
+        let mut anthropic_msg = message_to_anthropic(msg);
+        // A Claude model refuses thinking without its signature, which is what another provider
+        // leaves in a saved history.
+        if caps.claude
+            && let Some(blocks) = anthropic_msg["content"].as_array_mut()
+        {
+            blocks.retain(|b| b["type"] != "thinking" || b.get("signature").is_some());
+            if blocks.is_empty() {
+                continue;
+            }
+        }
         let joins = if caps.claude {
             msg.role == "tool_result" && last_role == "tool_result"
         } else {
@@ -863,15 +873,23 @@ mod tests {
     }
 
     #[test]
-    fn thinking_block_without_signature_omits_field() {
+    fn thinking_without_a_signature_goes_to_other_models_only() {
         let cancel = AtomicBool::new(false);
-        let msgs = vec![Message::assistant(vec![
-            ContentBlock::Thinking { text: "t".into(), signature: String::new() },
-        ])];
-        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "claude-opus-4-8");
+        let thinking = || ContentBlock::Thinking { text: "t".into(), signature: String::new() };
+        let msgs = vec![
+            Message::assistant(vec![thinking()]),
+            Message::assistant(vec![thinking(), ContentBlock::Text("a".into())]),
+        ];
+        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "deepseek-chat");
         let block = &body["messages"][0]["content"][0];
         assert_eq!(block["type"], "thinking");
         assert!(block.get("signature").is_none());
+
+        // A Claude model refuses it, and refuses a message without content.
+        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "claude-opus-5-6");
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["content"], json!([{ "type": "text", "text": "a" }]));
     }
 
     #[test]

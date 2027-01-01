@@ -244,6 +244,15 @@ fn message_to_openai(msg: &Message) -> Value {
             }).collect();
             if !tool_calls.is_empty() {
                 obj.insert("tool_calls".into(), json!(tool_calls));
+                // A model that reasoned before a call goes on from there, and starts over without it. Only an
+                // endpoint that sends reasoning gets any.
+                let thought: String = msg.content.iter().filter_map(|b| match b {
+                    ContentBlock::Thinking { text, .. } => Some(text.as_str()),
+                    _ => None,
+                }).collect();
+                if !thought.is_empty() {
+                    obj.insert("reasoning_content".into(), json!(thought));
+                }
             }
         }
         "tool_result" => {
@@ -301,7 +310,7 @@ fn parse_sse_stream<R: Read>(
     let mut buf_reader = BufReader::new(reader);
     let mut line = String::new();
 
-    let mut full_text = String::new();
+    let (mut full_text, mut reasoning) = (String::new(), String::new());
     // Tool calls keyed by index (as returned by the API).
     let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
     let mut stop_reason = String::new();
@@ -347,6 +356,12 @@ fn parse_sse_stream<R: Read>(
         for choice in choices {
             let delta = &choice["delta"];
             let finish = choice["finish_reason"].as_str();
+
+            // Reasoning, which endpoints name in two ways.
+            if let Some(thought) = ["reasoning_content", "reasoning"].iter().find_map(|k| delta[*k].as_str()).filter(|t| !t.is_empty()) {
+                reasoning.push_str(thought);
+                sink.emit(AgentEvent::ThinkingDelta(thought.to_string()));
+            }
 
             // Content delta.
             if let Some(content) = delta.get("content").and_then(Value::as_str) {
@@ -408,6 +423,9 @@ fn parse_sse_stream<R: Read>(
     // Build content blocks from accumulated text and tool calls.
     let mut content: Vec<ContentBlock> = Vec::new();
 
+    if !reasoning.is_empty() {
+        content.push(ContentBlock::Thinking { text: reasoning, signature: String::new() });
+    }
     if !full_text.is_empty() {
         content.push(ContentBlock::Text(full_text));
     }
@@ -502,6 +520,33 @@ mod tests {
         assert_eq!(body["max_tokens"], 16000);
         let body = build_request_body(&TurnRequest { no_thinking: true, ..req }, "gpt-4o");
         assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[test]
+    fn the_reasoning_before_a_call_is_kept_and_sent_back() {
+        struct Thoughts(String);
+        impl EventSink for Thoughts {
+            fn emit(&mut self, event: AgentEvent) {
+                if let AgentEvent::ThinkingDelta(t) = event {
+                    self.0.push_str(&t);
+                }
+            }
+        }
+        let stream = [
+            r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"first "}}]}"#,
+            r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"look"}}]}"#,
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "data: [DONE]\n",
+        ]
+        .join("\n\n");
+        let mut sink = Thoughts(String::new());
+        let result = parse_sse_stream(stream.as_bytes(), &mut sink, &AtomicBool::new(false)).unwrap();
+        assert_eq!(sink.0, "first look");
+        let sent = message_to_openai(&Message::assistant(result.content));
+        assert_eq!((sent["reasoning_content"].as_str(), sent["content"].is_null()), (Some("first look"), true));
+        // An answer without a call ends the thought.
+        let answer = vec![ContentBlock::Thinking { text: "t".into(), signature: String::new() }, ContentBlock::Text("a".into())];
+        assert!(message_to_openai(&Message::assistant(answer)).get("reasoning_content").is_none());
     }
 
     #[test]
