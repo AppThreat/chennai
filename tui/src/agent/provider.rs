@@ -285,6 +285,18 @@ pub fn backoff_delay(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(millis.min(8_000))
 }
 
+/// How often a request with this answer is sent in all. A limit on requests is for a minute in most places, so
+/// it is waited for longer than a server that fails.
+pub fn send_attempts(status: u16) -> u32 {
+    if status == 429 { 9 } else { MAX_SEND_ATTEMPTS }
+}
+
+/// How long to wait after attempt `n` (1-based) when the server does not say: 2 s, 4 s and so on up to a minute
+/// after a limit on requests, about four minutes in all.
+pub fn status_delay(status: u16, attempt: u32) -> std::time::Duration {
+    if status == 429 { std::time::Duration::from_secs(1 << attempt.clamp(1, 6)).min(std::time::Duration::from_secs(60)) } else { backoff_delay(attempt) }
+}
+
 /// Sleep for `dur`, but wake early (returning `true`) if cancellation is requested.
 /// Polls in small steps so `Esc` stays responsive during backoff waits.
 pub fn interruptible_sleep(dur: std::time::Duration, cancel: &AtomicBool) -> bool {
@@ -304,6 +316,12 @@ pub fn interruptible_sleep(dur: std::time::Duration, cancel: &AtomicBool) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_on_requests_is_waited_for() {
+        let all = |status| (1..send_attempts(status)).map(|n| status_delay(status, n)).sum::<std::time::Duration>().as_secs();
+        assert_eq!((all(429), all(503)), (242, 1));
+    }
 
     #[test]
     fn every_stop_reason_has_an_outcome() {

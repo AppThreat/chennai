@@ -5,7 +5,7 @@
 //! and prompt caching.
 
 use super::provider::{
-    backoff_delay, interruptible_sleep, is_retryable_status, AgentEvent, ContentBlock, EventSink,
+    backoff_delay, interruptible_sleep, is_retryable_status, send_attempts, status_delay, AgentEvent, ContentBlock, EventSink,
     LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
     MAX_SEND_ATTEMPTS,
 };
@@ -143,8 +143,8 @@ impl LlmProvider for AnthropicProvider {
             {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
-                    if is_retryable_status(status) && attempt < MAX_SEND_ATTEMPTS {
-                        let wait = retry_after(&resp).unwrap_or_else(|| backoff_delay(attempt));
+                    if is_retryable_status(status) && attempt < send_attempts(status) {
+                        let wait = retry_after(&resp).unwrap_or_else(|| status_delay(status, attempt));
                         if interruptible_sleep(wait, req.cancel) {
                             return Err(ProviderError::Stream("cancelled".into()));
                         }
