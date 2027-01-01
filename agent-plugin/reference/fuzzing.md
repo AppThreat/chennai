@@ -16,7 +16,7 @@ Call `fuzz_prepare` with only a `name`, and it answers with the full instruction
 - The **generator** writes valid files in every variant of the format into its first folder: each version, byte order, page size and record type. Beside a file it can write a map of its numbers and the list of its records.
 - The **cases** go into its second folder, one file for each suspected defect, different from a valid file in that one thing: a negative index, a count larger than the data, an offset outside of the page, a chain that leads back to itself, a wrong type, an early end, one long string that thousands of records share.
 
-Go, Rust, C and C++ are built with their usual tools. Any other program that reads a file can be a target of the language `program`, with the command in `run`.
+Go, Rust, C and C++ are built with their usual tools. JavaScript, and TypeScript that Node can run as it is, runs in `node`. Any other program that reads a file can be a target of the language `program`, with the command in `run`.
 
 ## What a result means
 

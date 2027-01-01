@@ -1,0 +1,31 @@
+name = "files"
+language = "javascript"
+about = "the reader of package lists"
+function = "parseFiles"
+file = "lib/pkgdb.js"
+line = 10
+
+[[case]]
+file = "control.txt"
+about = "a valid file with two folders"
+control = true
+
+[[case]]
+file = "folder-missing.txt"
+about = "a file names a folder that is not there"
+
+[[case]]
+file = "name-slow.txt"
+about = "a name that the regular expression tries in every way"
+
+[[case]]
+file = "folders-many.txt"
+about = "the number of folders is larger than the file"
+
+[[case]]
+file = "kind-unknown.txt"
+about = "a line has a kind that the reader does not know"
+
+[[case]]
+file = "set-prototype.txt"
+about = "a setting is named after the prototype of every object"

@@ -42,7 +42,7 @@ workflows = 1
 | --- | --- | --- | --- | --- |
 | `provider` | `anthropic`, `openai` or `openai-compatible` | `anthropic` | `--provider` | `CHENNAI_PROVIDER` |
 | `model` | the name of a model | `claude-opus-5-6` | `--model` | `CHENNAI_MODEL` |
-| `base_url` | the address of the model's API | that of the provider | `--base-url` | `CHENNAI_BASE_URL`, then `ANTHROPIC_BASE_URL` |
+| `base_url` | the address of the model's API. One for OpenAI's API that ends in a version, such as `/v1` or `/v4`, is used as it is, and others get `/v1` | that of the provider | `--base-url` | `CHENNAI_BASE_URL`, then `ANTHROPIC_BASE_URL` |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` | `medium` | `--effort` | none |
 | `compaction_tokens` | a number of tokens | follows the context window of the model | none | none |
 | `conversations` | `true` or `false` | `true` | `--no-conversations` | none |

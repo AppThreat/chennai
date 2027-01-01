@@ -167,7 +167,7 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 <summary>Needed only sometimes: audits, patches, exports, MCP, sandbox, clean-up, configuration</summary>
 
 - [`chennai audit`](docs/audit.md) and [`chennai patch`](docs/audit.md#patches) use a model.
-- [`chennai fuzz`](docs/fuzzing.md) runs Go, Rust, C and C++ code on damaged inputs, in a container without a network, when you allow it.
+- [`chennai fuzz`](docs/fuzzing.md) runs Go, Rust, C, C++ and JavaScript code on damaged inputs, in a container without a network, when you allow it.
 - [`chennai review`](docs/review.md) reviews a pull request, a commit or a branch, and posts short comments on lines and columns when you ask for it.
 - [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
 - [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.

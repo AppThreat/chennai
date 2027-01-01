@@ -86,6 +86,7 @@ image_for() {
     go) echo golang:1.27 ;;
     rust) echo rust:1.101 ;;
     c) echo gcc:15 ;;
+    javascript) echo node:26 ;;
   esac
 }
 

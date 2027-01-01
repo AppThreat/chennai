@@ -1,8 +1,8 @@
 //! `chennai fuzz` on the samples in `tests-data/fuzz`, and on targets that do harm.
 //!
 //! `cargo test --test fuzz -- --ignored --test-threads=2` needs docker or podman with the images
-//! `golang`, `rust` and `gcc`, which it does not pull. More at once leave each too little time. The
-//! tests without that run everywhere.
+//! `golang`, `rust`, `gcc` and `node`, which it does not pull. More at once leave each too little
+//! time. The tests without that run everywhere.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const NEEDS: &str = "a container engine with the images golang, rust and gcc";
+const NEEDS: &str = "a container engine with the images golang, rust, gcc and node";
 
 /// A copy of a sample in a folder of its own.
 fn sample(name: &str) -> TempDir {
@@ -35,6 +35,8 @@ fn write(path: PathBuf, text: &str) {
 fn command(project: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chennai"));
     command.arg("fuzz").args(args).current_dir(project).stdin(Stdio::null());
+    // Builds are kept in the cache of the user otherwise.
+    command.env("CHENNAI_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache"));
     command
 }
 
@@ -106,9 +108,15 @@ fn c_planted() {
 }
 
 #[test]
-#[ignore = "needs a container engine with the images golang, rust and gcc"]
+#[ignore = "needs a container engine with the image node"]
+fn javascript_planted() {
+    has_all_four("javascript", "panic");
+}
+
+#[test]
+#[ignore = "needs a container engine with the images golang, rust, gcc and node"]
 fn sound_versions_give_no_finding() {
-    for name in ["go", "rust", "c"] {
+    for name in ["go", "rust", "c", "javascript"] {
         has_none(name);
     }
 }

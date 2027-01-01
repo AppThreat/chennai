@@ -7,8 +7,8 @@ A scan reads code. Fuzzing executes it, so it is off until you allow it with `--
 ## What you need
 
 - docker or podman on Linux or macOS. Without one of them nothing runs, and chennai never runs the code outside of a container instead.
-- an image with the compiler: `golang`, `rust` or `gcc`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
-- the packages that the project needs in the caches of Go or Cargo on your machine, or in its `vendor` folder, because the container has no network.
+- an image with the compiler: `golang`, `rust`, `gcc` or `node`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
+- the packages that the project needs in the caches of Go or Cargo on your machine, or in its `vendor` or `node_modules` folder, because the container has no network.
 
 The container image of chennai has no docker in it, so fuzzing does not work from there.
 
@@ -25,7 +25,7 @@ chennai fuzz repeat fuzz-1a2b3c4d --allow-fuzz
 | Command | What it does | Runs code of the project |
 | --- | --- | --- |
 | `targets [PATH]` | Lists functions that read input, the best first, each with the reason and whether untrusted input reaches it. `--since REV` looks only at changed files, `--no-analysis` leaves out where input comes from, and `--all` shows the long list | no |
-| `prepare TARGET` | Writes the target, described below | no |
+| `prepare TARGET` | Writes the target, described below. With `--allow-fuzz` it is also built and tried, and the model corrects what does not work, up to three times | with `--allow-fuzz` |
 | `run [TARGET]` | Fuzzes it | with `--allow-fuzz` |
 | `resume [RUN]` | Goes on with a run that was paused or broken off. `--more-time SECONDS` adds time | with `--allow-fuzz` |
 | `repeat RESULT` or a file | Tries one input again in new processes. The status is 1 while it fails | with `--allow-fuzz` |
@@ -42,11 +42,27 @@ All of them take `--path` or the project folder, and `--json`. The exit status i
 | Go | Functions, `go test -fuzz` tests of the project |
 | Rust | Functions, `cargo fuzz` targets of the project |
 | C and C++ | Functions, `LLVMFuzzerTestOneInput` of the project, with the address and undefined behaviour sanitizers |
+| JavaScript | Exported functions, also of TypeScript that Node runs as it is, with the code coverage of Node |
 | any other | A program that reads a file: `prepare NAME --program "build/tool --check {file}"`, with `--build` for the commands that make it |
 
 Fuzz tests for Jazzer, Atheris and Jazzer.js are listed and not run. Programs without their source, network protocols, Windows containers and Cargo dependencies from Git are not supported.
 
 Only code on your machine can be a target, never an address or a running service.
+
+In JavaScript a `TypeError`, a `RangeError` or a failed assertion counts as a defect, unless the code makes that error itself to refuse an input. Every other error is the answer of a reader to a damaged file.
+
+## How targets are chosen
+
+chennai makes an SBOM with cdxgen and runs `atom reachables` with it, or golem or rusi for Go and Rust. Functions that untrusted input is known to reach come first, and the reasons name what the input gets to, such as a file or a command. The model that writes a harness is told the same facts, so that it does not have to guess them from the text. When something is missing, chennai says what.
+
+The SBOM and the atom are kept and used again until the code changes. For a large project they take minutes and much memory. If you have slices already, give them:
+
+```bash
+atom reachables -l js --bom-file bom.json -o app.atom -s slices.json .
+chennai fuzz targets --slices slices.json
+```
+
+`prepare` takes `--slices` too. `--no-analysis` skips all of this, and the model then has only the text of the project.
 
 ## Preparing a target
 
@@ -58,7 +74,7 @@ A target is a folder in `.chen/fuzz`. Read it, and change it where you know bett
 | --- | --- |
 | `target.toml` | What is tested, how it is built and run, limits, and the list of cases |
 | `harness/` | The program that gives an input to your code |
-| `seeds/` | Valid files to start from. `seed_directory` in `target.toml` names a folder of the project instead |
+| `seeds/` | Valid files to start from, with the files that tests of the project give to the same function. `seed_directory` in `target.toml` names a folder of the project instead |
 | `cases/` | One file for each suspected defect, and valid ones to compare with |
 
 Good valid files matter more than time: give one for each version and variant of the format. A target can also have a generator that makes them.
@@ -86,8 +102,9 @@ Ctrl-C, `pause` and a crash of the machine leave a run that `resume` continues.
 | Memory of the container | 2048 MB | `--memory` |
 | Copy of the source and build | 1024 MB | `--disk` |
 | Inputs that are kept | 256 MB for a target | |
+| Builds that are kept | 3 GB for a project | |
 
-The container has 2 processors and 256 processes. A run does not start, or ends, when less than 5 GB of disk is free. Building and judging come on top of `--time`.
+The container has 2 processors and 256 processes. A build may use 6144 MB of memory. Builds are in the cache folder and not in the project, where a scan would read them as more code. A run does not start, or ends, when less than 5 GB of disk is free. Building and judging come on top of `--time`.
 
 Memory is reported when one input takes more than 256 MB and more than a thousand times its own size.
 
