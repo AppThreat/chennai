@@ -1,0 +1,35 @@
+gui/src/state/fuzz.rs
+  s_82116b7ae85d2f::t_b853a51d979c68 21-22,49-52,80,146-149
+tui/src/fuzz/page.rs
+  s_82116b7ae85d2f::t_b853a51d979c68 245,248-250,277-282,512-518
+tui/src/app/fuzz.rs
+  s_82116b7ae85d2f::t_b853a51d979c68 25-26,44,78-80,193-196
+tui/src/hub/jobs.rs
+  s_82116b7ae85d2f::t_394034c14748e8 529-532,541
+tui/src/cli/fuzz.rs
+  s_82116b7ae85d2f::t_394034c14748e8 40-44,437-443,468
+gui/src/views/workflows.rs
+  s_82116b7ae85d2f::t_394034c14748e8 375-376
+tui/src/ui/fuzz.rs
+  s_82116b7ae85d2f::t_394034c14748e8 94-103,106-109,112,115-123,126,135,160,170-179,250
+gui/tests/shots/fuzz.rs
+  s_82116b7ae85d2f::t_85399a8dab2282 1-75
+gui/tests/shots/main.rs
+  s_82116b7ae85d2f::t_27933b4f43f21e 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fbbb059ba30eb6c44a5099c34e9c0e1870fffea3",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
