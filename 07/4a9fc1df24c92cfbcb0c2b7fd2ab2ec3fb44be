@@ -1,0 +1,42 @@
+fuzz-runner/src/failure.rs
+  s_82116b7ae85d2f::t_2b6921f56dfcac 126-129,132
+  s_82116b7ae85d2f::t_fb3796fd41d3aa 1-125,130-131,133-526
+  s_82116b7ae85d2f::t_dc33034cda1595 527-529
+fuzz-runner/Cargo.toml
+  s_82116b7ae85d2f::t_6a227509f600ca 1-30
+fuzz-runner/src/mutate.rs
+  s_82116b7ae85d2f::t_6a227509f600ca 1-287
+fuzz-runner/src/main.rs
+  s_82116b7ae85d2f::t_fb3796fd41d3aa 1-23
+ci/fuzz-runner.sh
+  s_82116b7ae85d2f::t_2b6921f56dfcac 1-16
+fuzz-runner/src/run.rs
+  s_82116b7ae85d2f::t_fb3796fd41d3aa 1-309,311-597
+  s_82116b7ae85d2f::t_468cf9bd5a93fe 310,598-638
+fuzz-runner/src/rng.rs
+  s_82116b7ae85d2f::t_6a227509f600ca 1-35
+fuzz-runner/src/lib.rs
+  s_82116b7ae85d2f::t_6a227509f600ca 1-5
+.gitignore
+  s_82116b7ae85d2f::t_04b55ceb6fbbcf 43-45
+fuzz-runner/Cargo.lock
+  s_82116b7ae85d2f::t_ac7a56cc3a9de4 1-16
+tui/src/agent/container.rs
+  s_82116b7ae85d2f::t_ea687656f9a9dd 49-90,95-101,105,135-137,143,160,190,195,214,220,322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "074a9fc1df24c92cfbcb0c2b7fd2ab2ec3fb44be",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
