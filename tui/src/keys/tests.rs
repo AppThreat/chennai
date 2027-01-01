@@ -104,6 +104,13 @@ fn app_in(context: Context) -> App {
             let report = crate::agent::report::Report::of_findings(Vec::new());
             app.compare = Some(Box::new(crate::compare::Page::of(crate::agent::diff::diff(&report, &report))));
         }
+        Context::Fuzz | Context::FuzzAsk => {
+            let mut open = crate::app::fuzz_tests::page("it");
+            if context == Context::FuzzAsk {
+                crate::app::fuzz_tests::ask(&mut open, 2);
+            }
+            app.fuzz = Some(Box::new(open));
+        }
         Context::Review | Context::ReviewWords | Context::ReviewPost => {
             app.review = Some(Box::new(crate::app::review::tests::page(Path::new("/nonexistent"))));
             match context {

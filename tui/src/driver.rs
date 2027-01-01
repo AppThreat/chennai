@@ -156,6 +156,7 @@ impl Driver {
         changed |= self.app.poll_result();
         changed |= self.app.poll_fix();
         changed |= self.app.poll_compare();
+        changed |= self.app.poll_fuzz();
         changed |= self.app.poll_review();
         changed |= self.explain();
         changed |= self.app.run_waiting();

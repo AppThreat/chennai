@@ -26,6 +26,10 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 mod agent;
+mod fuzz;
+#[cfg(test)]
+pub(crate) use fuzz::tests as fuzz_tests;
+pub use fuzz::FuzzPage;
 mod chat;
 pub(crate) mod components;
 mod analysis;
@@ -441,6 +445,8 @@ pub struct App {
     pub fix: Option<Box<crate::fix::Page>>,
     /// The comparison of two reports, while it is open.
     pub compare: Option<Box<crate::compare::Page>>,
+    /// The fuzz targets and runs, over the panels.
+    pub fuzz: Option<Box<FuzzPage>>,
     /// The review of a change, while it is open.
     pub review: Option<Box<ReviewPage>>,
     /// The remarks that are being posted, also after their page was closed.
@@ -584,6 +590,7 @@ impl App {
             trend: Default::default(),
             fix: None,
             compare: None,
+            fuzz: None,
             review: None,
             posting: None,
             clipboard_request: None,

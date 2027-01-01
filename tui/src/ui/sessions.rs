@@ -495,7 +495,7 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 }
 
 /// The keys after Ctrl+T.
-const LEADER: [(&str, &str); 15] = [
+const LEADER: [(&str, &str); 16] = [
     ("n p", "next, previous project"),
     ("1-9", "go to a project"),
     ("Ctrl+T", "back to the one before"),
@@ -506,6 +506,7 @@ const LEADER: [(&str, &str); 15] = [
     ("a", "start an audit"),
     ("r", "patch for the chosen finding"),
     ("c", "review of a change"),
+    ("f", "fuzz targets and runs"),
     ("q", "question for several agents"),
     ("b", "make the SBOM"),
     ("j k", "workflows, stop those here"),

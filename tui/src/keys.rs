@@ -3,6 +3,7 @@
 
 use crate::app::{App, Asking, FlowPane, InitPhase, Panel, Screen};
 use crate::findings::Pane;
+use crate::fuzz::page::Act;
 use crate::palette::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::Path;
@@ -35,6 +36,10 @@ pub enum Context {
     Fix,
     /// The comparison of two reports.
     Compare,
+    /// The fuzz targets and runs.
+    Fuzz,
+    /// While it is asked whether code of the project may run.
+    FuzzAsk,
     /// The review of a change.
     Review,
     /// While the words of a remark are typed.
@@ -62,7 +67,7 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 29] = [
+    pub const ALL: [Context; 31] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
@@ -72,6 +77,8 @@ impl Context {
         Context::TriageEnd,
         Context::Fix,
         Context::Compare,
+        Context::Fuzz,
+        Context::FuzzAsk,
         Context::Review,
         Context::ReviewWords,
         Context::ReviewPost,
@@ -109,6 +116,8 @@ impl Context {
             Context::TriageEnd => "At the end of a round of triage",
             Context::Fix => "Fixes of a finding",
             Context::Compare => "Comparing two runs",
+            Context::Fuzz => "Fuzz targets and runs",
+            Context::FuzzAsk => "Before code of the project runs",
             Context::Review => "Review of a change",
             Context::ReviewWords => "While the words of a remark are typed",
             Context::ReviewPost => "Before remarks are posted",
@@ -188,6 +197,8 @@ pub enum Action {
     ScanAgain,
     Unchanged,
     Severity,
+    /// Something to do with a fuzz target, a run or a result.
+    Fuzz(crate::fuzz::page::Act),
     Add,
     Post,
     Sort,
@@ -398,6 +409,28 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Compare, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
     bind(Context::Compare, &[on('?')], Action::Help, "Show this overview of the keys"),
     bind(Context::Compare, &[ESC, on('q')], Action::Leave, "Close the comparison"),
+    // Fuzz targets and runs
+    bind(Context::Fuzz, &[UP, on('k')], Action::Up, "Choose the line before"),
+    bind(Context::Fuzz, &[DOWN, on('j')], Action::Down, "Choose the next line"),
+    bind(Context::Fuzz, &[HOME, on('g')], Action::Top, "Go to the first line"),
+    bind(Context::Fuzz, &[END, on('G')], Action::Bottom, "Go to the last line"),
+    bind(Context::Fuzz, &[PAGE_UP, on('b')], Action::PageUp, "Move up in the details"),
+    bind(Context::Fuzz, &[PAGE_DOWN, on(' ')], Action::PageDown, "Move down in the details"),
+    bind(Context::Fuzz, &[ENTER], Action::Enter, "Do the first of the actions that are shown"),
+    bind(Context::Fuzz, &[on('r')], Action::Fuzz(Act::Run), "Run the target, after a question"),
+    bind(Context::Fuzz, &[on('w')], Action::Fuzz(Act::Write), "Have a model write a harness, which runs nothing"),
+    bind(Context::Fuzz, &[on('t')], Action::Fuzz(Act::Template), "Write a harness from a template, without a model"),
+    bind(Context::Fuzz, &[on('p')], Action::Fuzz(Act::Pause), "Pause the run"),
+    bind(Context::Fuzz, &[on('s')], Action::Fuzz(Act::Stop), "Stop the run and judge what it found"),
+    bind(Context::Fuzz, &[on('c')], Action::Fuzz(Act::Resume), "Go on with a paused run, after a question"),
+    bind(Context::Fuzz, &[on('a')], Action::Fuzz(Act::Repeat), "Try the input of a result again, after a question"),
+    bind(Context::Fuzz, &[on('m')], Action::Fuzz(Act::Minimize), "Make the input of a result smaller, after a question"),
+    bind(Context::Fuzz, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
+    bind(Context::Fuzz, &[on('?')], Action::Help, "Show this overview of the keys"),
+    bind(Context::Fuzz, &[ESC, on('q')], Action::Leave, "Close the page; runs go on"),
+    bind(Context::FuzzAsk, &[ENTER, on('y')], Action::Enter, "Run it"),
+    bind(Context::FuzzAsk, &[on('o')], Action::Editor, "Open the first new file of the harness in $VISUAL or $EDITOR"),
+    bind(Context::FuzzAsk, &[ESC, on('n')], Action::Leave, "Do not run it"),
     // Reviews
     bind(Context::Review, &[UP, on('k')], Action::Up, "Go to the row before, or scroll a long remark"),
     bind(Context::Review, &[DOWN, on('j')], Action::Down, "Go to the next row, or scroll a long remark"),
@@ -575,6 +608,9 @@ pub fn contexts(app: &App) -> Vec<Context> {
     if app.compare.is_some() {
         return vec![Context::Anywhere, Context::Compare];
     }
+    if let Some(open) = &app.fuzz {
+        return vec![Context::Anywhere, if open.asking.is_some() { Context::FuzzAsk } else { Context::Fuzz }];
+    }
     if let Some(open) = &app.review {
         let page = match open.asking {
             Some(Asking::Words { .. }) => Context::ReviewWords,
@@ -691,6 +727,8 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
         Context::TriageEnd => ("Triage", [(context, Leave, "back to the list"), (context, Undo, "undo"), (context, Help, "keys")]),
         Context::Fix => ("Fix", [(context, Copy, "copy command"), (context, NextPatch, "next patch"), (context, Leave, "close")]),
         Context::Compare => ("Compare", [(context, Enter, "open"), (context, Choose, "other run"), (context, Leave, "close")]),
+        Context::Fuzz => ("Fuzz", [(context, Enter, "first action"), (context, PageDown, "details"), (context, Leave, "close")]),
+        Context::FuzzAsk => ("Question", [(context, Enter, "run it"), (context, Leave, "do not"), (context, Editor, "open")]),
         Context::Review => ("Review", [(context, NextStep, "next remark"), (context, Choose, "choose"), (context, Leave, "close")]),
         Context::ReviewWords => ("Remark", [(context, Enter, "keep"), (context, Leave, "drop"), (context, Erase, "delete")]),
         Context::ReviewPost => ("Post", [(context, Enter, "post"), (context, Leave, "do not"), (Context::Anywhere, Interrupt, "leave")]),
@@ -820,6 +858,8 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
             };
             app.compare_key(action, severity);
         }
+        (_, Action::HistoryBack | Action::HistoryForward) if app.fuzz.is_some() => app.fuzz = None,
+        (Context::Fuzz | Context::FuzzAsk, action) if action != Action::Help => app.fuzz_key(action),
         // These keys move by words in other places where text is typed, so they lose none here.
         (_, Action::HistoryBack | Action::HistoryForward) if app.review.is_some() => {
             app.review = app.review.take().filter(|open| open.asking.is_some());
@@ -851,7 +891,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         // Bound only where the arms above take them.
         (_, Action::Skip | Action::Words | Action::Copy | Action::StartPatch) => {}
         (_, Action::NextPatch | Action::PreviousPatch) => {}
-        (_, Action::Choose | Action::Unchanged | Action::Severity | Action::Add | Action::Post) => {}
+        (_, Action::Choose | Action::Unchanged | Action::Severity | Action::Fuzz(_) | Action::Add | Action::Post) => {}
         (_, Action::Palette) => app.palette = Some(Palette::new(app)),
         (_, Action::Save) => app.save_report(reports_dir),
         (_, Action::Help) => app.help = Some(0),
@@ -908,7 +948,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Palette, Action::Enter) => {
             if let Some(entry) = app.palette.take().and_then(Palette::chosen) {
                 app.close_fix();
-                (app.compare, app.review) = (None, None);
+                (app.compare, app.review, app.fuzz) = (None, None, None);
                 entry.run(app, reports_dir);
             }
         }
@@ -1149,6 +1189,13 @@ fn mouse_here(app: &mut App, event: MouseEvent) {
         match down {
             Some(down) => (0..3).for_each(|_| app.compare_key(if down { Action::Down } else { Action::Up }, None)),
             None => app.click_compare(event.column, event.row),
+        }
+        return;
+    }
+    if app.fuzz.is_some() && app.help.is_none() && app.palette.is_none() {
+        match down {
+            Some(down) => app.fuzz_key(if down { Action::Down } else { Action::Up }),
+            None => app.click_fuzz(event.column, event.row),
         }
         return;
     }
