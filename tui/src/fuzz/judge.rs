@@ -322,6 +322,9 @@ pub fn minimize(
     seconds: u64,
     cancel: &AtomicBool,
 ) -> Result<bool, String> {
+    if bench.target.spec.input == "other" {
+        return Err("the input holds several values, which only the fuzzer of the test makes smaller".into());
+    }
     let out = bench.out("minimize")?;
     std::fs::copy(folder.join(&found.input), out.join("input")).map_err(|e| e.to_string())?;
     let mut plan = bench.plan("minimize");

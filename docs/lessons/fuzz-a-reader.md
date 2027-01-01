@@ -36,7 +36,8 @@ chennai fuzz prepare parse --template
 ```
 
 `--template` asks no model. The harness in `.chen/fuzz/parse/harness` is a small program that gives each file to
-`Parse`. Read it. Then name the valid files, with this line above the first table of `.chen/fuzz/parse/target.toml`:
+`Parse`. Read it. Then name the valid files, with this line at the end of
+`.chen/fuzz/parse/target.toml`:
 
 ```toml
 seed_directory = "testdata"

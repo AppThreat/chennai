@@ -135,12 +135,16 @@ pub fn coverage(run: &Run) -> Vec<String> {
     ));
     if let Some(native) = native {
         let coverage = native.coverage.as_ref().map_or(String::new(), |c| format!(": {c}"));
-        out.push(format!(
-            "{} ran {} more inputs in {}{coverage}. They do not come back with the seed, but those that fail are kept.",
-            native.name,
-            count(native.executions),
-            time(native.seconds)
-        ));
+        if native.executions == 0 {
+            out.push(format!("{} ran for {} and ended at each failure before it counted its inputs.", native.name, time(native.seconds)));
+        } else {
+            out.push(format!(
+                "{} ran {} more inputs in {}{coverage}. They do not come back with the seed, but those that fail are kept.",
+                native.name,
+                count(native.executions),
+                time(native.seconds)
+            ));
+        }
     }
     let controls = run.cases.iter().filter(|c| c.control).count();
     let wrong: Vec<&str> = run.cases.iter().filter(|c| c.control && c.failed.is_some()).map(|c| c.name.as_str()).collect();

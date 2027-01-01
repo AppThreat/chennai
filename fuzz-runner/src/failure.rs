@@ -178,6 +178,10 @@ pub fn read(output: &str, ended: Ended) -> Option<Failure> {
     {
         // `    x_test.go:12: message`, after the line that names the test.
         let said = lines[at + 1..].iter().map(|l| l.trim()).find(|l| l.contains("_test.go:"));
+        // The file is not one of this test, such as one with other values. The test did not see it.
+        if said.is_none() && lines[at + 1..].iter().any(|l| l.contains(": unmarshal: ")) {
+            return None;
+        }
         let (place, what) = said.and_then(|s| s.split_once(": ")).unwrap_or(("", "the fuzz test failed"));
         let frames = place_of(place).map(|(file, line)| Frame { function: String::new(), file, line });
         return found(Kind::Check, what, frames.into_iter().collect());
@@ -462,6 +466,15 @@ mod tests {
     use super::*;
 
     const EXIT: Ended = Ended { exit: Some(2), signal: None };
+
+    #[test]
+    fn a_file_that_a_go_fuzz_test_cannot_read_is_no_failure() {
+        let ended = Ended { exit: Some(1), signal: None };
+        let text = "--- FAIL: FuzzPair (0.00s)\n    \"testdata/fuzz/FuzzPair/s2\": unmarshal: unknown encoding version: {\nFAIL\n";
+        assert!(read(text, ended).is_none());
+        let text = "--- FAIL: FuzzPair (0.00s)\n    --- FAIL: FuzzPair/s2 (0.00s)\n        pair_test.go:12: not the same\nFAIL\n";
+        assert_eq!(read(text, ended).unwrap().kind, Kind::Check);
+    }
 
     fn own(file: &str) -> bool {
         file.starts_with("/work/src/")

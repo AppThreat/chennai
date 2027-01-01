@@ -360,7 +360,10 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
         Ok(out)
     };
     let mut seeds = read(&work.join("made/seeds"), true)?;
-    seeds.extend(read(&work.join("target/seeds"), !spec.generic_seeds)?);
+    // A test with several values reads only files in the form of its own fuzzer.
+    if spec.input != "other" || !spec.generic_seeds {
+        seeds.extend(read(&work.join("target/seeds"), !spec.generic_seeds)?);
+    }
     seeds.extend(read(given, spec.input != "other")?);
     // The generic ones say nothing beside a valid file.
     if seeds.iter().any(|s| s.control) {
@@ -697,6 +700,10 @@ fn steps(
 /// The valid files and the cases, each once.
 fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Result<Vec<Candidate>, String> {
     let all: Vec<&Input> = bench.seeds.iter().chain(&bench.cases).collect();
+    if all.is_empty() && bench.target.spec.input == "other" {
+        // The test brings its own.
+        return Ok(Vec::new());
+    }
     if all.is_empty() {
         return Err("there is no file to start from. Put valid ones into seeds/ of the target".into());
     }
@@ -878,7 +885,7 @@ fn native(
         format!(
             "mkdir -p /tmp/inputs /tmp/cache\ncp /out/corpus/* /tmp/inputs/ 2> /dev/null || true\ncd '/work/src/{}'\n\
              end=$(($(date +%s) + {left}))\nround=0\n\
-             while [ $round -lt 5 ] && [ $(date +%s) -lt $end ]; do\n  round=$((round+1))\n  \
+             while [ $round -lt 20 ] && [ $(date +%s) -lt $end ]; do\n  round=$((round+1))\n  \
              /work/bin/native -test.run='^$' -test.fuzz='^{test}$' -test.fuzztime=$((end - $(date +%s)))s \
              -test.fuzzminimizetime=5s -test.parallel=2 -test.fuzzcachedir=/tmp/cache 2>&1 && break\n  \
              for f in /tmp/inputs/*; do\n    n=$(basename \"$f\")\n    \
@@ -920,12 +927,17 @@ fn native(
     if let Ended::Disk(why) = ended {
         return Err(why);
     }
-    if did.executions == before.executions && !cancel.load(Ordering::Relaxed) {
+    let failed = store::files(&out.join("failed"))?;
+    // It ends at once when one of the first inputs fails, and has counted none then.
+    if did.executions == before.executions && failed.is_empty() && !cancel.load(Ordering::Relaxed) {
         run.notes.push(format!("{name} did not start: {}", last_lines(&output, 3)));
         return Ok(());
     }
+    if !failed.is_empty() && run.seconds + 2 < run.budget && !cancel.load(Ordering::Relaxed) {
+        run.ended_by = format!("{name} found failures so quickly that the run ended early");
+    }
     run.native = Some(did);
-    for (name, _) in store::files(&out.join("failed"))?.into_iter().take(60) {
+    for (name, _) in failed.into_iter().take(60) {
         let Ok(bytes) = store::read_back(&out.join("failed").join(&name), MOST_INPUT) else { continue };
         let bytes = match spec.input.as_str() {
             "other" => Some(bytes),

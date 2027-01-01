@@ -112,6 +112,34 @@ fn sound_versions_give_no_finding() {
     }
 }
 
+/// Only the fuzzer of Go gets to these defects: one is behind four bytes, and one takes two values.
+#[test]
+#[ignore = "needs a container engine with the image golang"]
+fn the_fuzz_tests_of_a_go_project_run_with_the_fuzzer_of_go() {
+    let project = tempfile::tempdir().unwrap();
+    write(project.path().join("go.mod"), "module example.com/reader\n\ngo 1.25\n");
+    write(
+        project.path().join("reader.go"),
+        "package reader\n\nfunc Read(b []byte) int {\n\tif len(b) > 3 && b[0] == 'A' && b[1] == 'B' && b[2] == 'C' {\n\t\treturn int(b[int(b[3])])\n\t}\n\treturn 0\n}\n\n\
+         func Pair(s string, n int) int {\n\tif n > 99 && len(s) > 2 {\n\t\treturn int(s[n])\n\t}\n\treturn n\n}\n",
+    );
+    write(
+        project.path().join("reader_test.go"),
+        "package reader\n\nimport \"testing\"\n\nfunc FuzzRead(f *testing.F) {\n\tf.Add([]byte(\"hello\"))\n\tf.Fuzz(func(t *testing.T, b []byte) { Read(b) })\n}\n\n\
+         func FuzzPair(f *testing.F) {\n\tf.Add(\"x\", 1)\n\tf.Fuzz(func(t *testing.T, s string, n int) { Pair(s, n) })\n}\n\n\
+         func FuzzSound(f *testing.F) {\n\tf.Add(\"x\", 1)\n\tf.Fuzz(func(t *testing.T, s string, n int) { _ = len(s) + n })\n}\n",
+    );
+    for (name, line) in [("fuzzread", 5), ("fuzzpair", 12)] {
+        let output = fuzz(project.path(), &["run", name, "--allow-fuzz", "--time", "30", "--json"]);
+        let run = json(&output);
+        assert_eq!(kinds(&run), [("panic".to_string(), "confirmed".to_string())], "{name}: {}", said(&output));
+        assert_eq!(run["results"][0]["stack"][0]["line"], line, "{run}");
+    }
+    let run = json(&fuzz(project.path(), &["run", "fuzzsound", "--allow-fuzz", "--time", "10", "--json"]));
+    assert_eq!(run["results"].as_array().unwrap().len(), 0, "{run}");
+    assert!(run["native"]["executions"].as_u64().unwrap() > 1000, "{run}");
+}
+
 #[test]
 fn nothing_runs_without_the_option() {
     let project = sample("go/planted");
