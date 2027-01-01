@@ -1,0 +1,181 @@
+tui/src/cli/audit.rs
+  s_82116b7ae85d2f::t_761e9599d76113 352,354-362,364-368
+tui/src/fuzz/finding.rs
+  s_82116b7ae85d2f::t_6410457e3dbcda 183
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 135-144
+  s_82116b7ae85d2f::t_761e9599d76113 154-157
+  s_82116b7ae85d2f::t_f691632fb39ebc 3,8-9,54,126-128,175,185-208
+  s_82116b7ae85d2f::t_62407c0757cb62 179-182,184
+  s_82116b7ae85d2f::t_9234386390ae2a 158-159
+tui/src/fuzz/store.rs
+  s_82116b7ae85d2f::t_858f83270bcf35 289-291,297-305
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 292-296,306-310
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 22-23
+  s_82116b7ae85d2f::t_248f62da96364c 24-27,242-251
+  s_82116b7ae85d2f::t_c715e48c633b45 311-312
+tui/src/mcp/prompts.rs
+  s_82116b7ae85d2f::t_fcf484fd6e384f 18,46-53
+  s_82116b7ae85d2f::t_425d2d2199e556 54
+tui/src/fuzz/prepare.rs
+  s_82116b7ae85d2f::t_63c3e5810ffaf9 16,119-121
+  s_82116b7ae85d2f::t_bf94b9341e9cd1 122-123
+tui/src/agent/mod.rs
+  s_82116b7ae85d2f::t_408d09531cbf88 469
+  s_82116b7ae85d2f::t_cfe49a00d51661 881-884,2359,2378,2403,2436
+  s_82116b7ae85d2f::t_63c3e5810ffaf9 394-395,414-415,504,519,2340,2468
+tui/src/agent/submit.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 420
+tui/src/fuzz/run.rs
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 21-22,271-272,275-276,278
+  s_82116b7ae85d2f::t_248f62da96364c 168
+  s_82116b7ae85d2f::t_858f83270bcf35 36-39,186,228-229,273-274,277
+  s_82116b7ae85d2f::t_f691632fb39ebc 80-81,358,385,649,735-736
+  s_82116b7ae85d2f::t_4321212a531742 247-250
+  s_82116b7ae85d2f::t_62407c0757cb62 279,675-677
+tui/src/findings.rs
+  s_82116b7ae85d2f::t_bf6d1746fa6b0c 22
+tui/src/mcp/tests.rs
+  s_82116b7ae85d2f::t_248f62da96364c 19,82,133,327,356
+  s_82116b7ae85d2f::t_aa941d03fbd3fd 86,97-130,388
+tui/src/agent/loop_tests.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 55
+tui/src/cli/gui.rs
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 40,101
+tui/src/agent/markdown.rs
+  s_82116b7ae85d2f::t_f691632fb39ebc 235-242
+tui/src/agent/patch/mod.rs
+  s_82116b7ae85d2f::t_858f83270bcf35 44-46,114-115,140-145,147-157,160-164,180,185,204-214,286,347,384,415
+  s_82116b7ae85d2f::t_761e9599d76113 693,722
+  s_82116b7ae85d2f::t_aa941d03fbd3fd 337
+tui/src/fuzz/targets.rs
+  s_82116b7ae85d2f::t_1a1b808a5053d3 10
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 389-395,399-403
+  s_82116b7ae85d2f::t_1d47858096b3f2 404-405
+tui/src/agent/audit.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 839
+tui/src/fuzz/fix.rs
+  s_82116b7ae85d2f::t_858f83270bcf35 1-44,48-197
+  s_82116b7ae85d2f::t_761e9599d76113 45-47
+tui/src/fuzz/templates.rs
+  s_82116b7ae85d2f::t_858f83270bcf35 355-370
+tui/src/scan/run.rs
+  s_82116b7ae85d2f::t_bf6d1746fa6b0c 480-486
+tui/src/fuzz/page.rs
+  s_82116b7ae85d2f::t_e003e8d388b943 12,40-49,419-424,427-439,458-460,475
+  s_82116b7ae85d2f::t_cce0d757402cd9 112-113,134,140-148,262-271,448,550-554
+  s_82116b7ae85d2f::t_022b82dd6f57d8 106,199-212,534-536,538-539
+  s_82116b7ae85d2f::t_d4ac82ac770b42 537
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 1-11,13-39,50-105,107-111,114-133,135-139,149-198,213-261,272-418,425-426,440-447,449-457,461-474,476-533,540-549,555-556
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 219-233,258
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 256-257
+tui/src/fuzz/client.rs
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 111,144
+  s_82116b7ae85d2f::t_63c3e5810ffaf9 8,66-70,179-181
+  s_82116b7ae85d2f::t_60da585c7bfbb7 1-7,9-65,71-110,112-143,145-178,182-237
+tui/src/app/command_line.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 474
+tui/src/hub/jobs.rs
+  s_82116b7ae85d2f::t_8669fb5c9e51c6 532,537
+  s_82116b7ae85d2f::t_1a1b808a5053d3 380-384
+  s_82116b7ae85d2f::t_e003e8d388b943 27-28,31-32,52-54,72-79,238,262-268,332-342,347,386,415
+  s_82116b7ae85d2f::t_9a063f30d3f362 385
+tui/src/findings/kept.rs
+  s_82116b7ae85d2f::t_bf6d1746fa6b0c 123-152,164,166,185-188,207
+tui/src/agent/report.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 871
+tui/agents/roles/fuzz-writer.md
+  s_82116b7ae85d2f::t_63c3e5810ffaf9 6,44
+tui/src/agent/trace.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 414,549
+tui/src/cli/args.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 162-164,678-681
+  s_82116b7ae85d2f::t_bf6d1746fa6b0c 1374-1379
+  s_82116b7ae85d2f::t_761e9599d76113 535-539
+  s_82116b7ae85d2f::t_fcf484fd6e384f 1230,1309
+  s_82116b7ae85d2f::t_408d09531cbf88 88-91
+  s_82116b7ae85d2f::t_1a1b808a5053d3 1405-1407
+tui/src/mcp/mod.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 42-43,52,166-168
+  s_82116b7ae85d2f::t_2329d57b9a8928 169
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_4321212a531742 13,21-22,196-206,221-226
+  s_82116b7ae85d2f::t_1f199a8e72dfa3 282-284,291,333
+tui/src/fuzz/mod.rs
+  s_82116b7ae85d2f::t_8669fb5c9e51c6 63,73
+  s_82116b7ae85d2f::t_63c3e5810ffaf9 13
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 20
+  s_82116b7ae85d2f::t_858f83270bcf35 18,166-173,230-234
+  s_82116b7ae85d2f::t_e003e8d388b943 89
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 162,226-229,235-236
+tui/src/config.rs
+  s_82116b7ae85d2f::t_408d09531cbf88 221-223,313
+tui/src/mcp/tools.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 282-287
+tui/src/app/requests.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 98
+tui/tests/fuzz.rs
+  s_82116b7ae85d2f::t_0f7f72aba3b98b 348
+  s_82116b7ae85d2f::t_62407c0757cb62 1-24,26-344,347,349-353,356-357,360,375,385,387,396
+  s_82116b7ae85d2f::t_0cf28be1f22cb7 25,345
+  s_82116b7ae85d2f::t_6d614d10c7740a 346
+  s_82116b7ae85d2f::t_5329c14c1bb077 354-355
+  s_82116b7ae85d2f::t_02f600c85211e2 358-359
+  s_82116b7ae85d2f::t_fbe66b14e6bc07 361-363,372-374
+  s_82116b7ae85d2f::t_e1b908f4709a86 376-378,382-384
+  s_82116b7ae85d2f::t_128ec41bec3004 386
+  s_82116b7ae85d2f::t_494854f95b0c91 388-390,393-395
+tui/src/hub/mod.rs
+  s_82116b7ae85d2f::t_e003e8d388b943 77-78,867-870
+  s_82116b7ae85d2f::t_e9b1180ca859d2 871
+tui/src/hub/workflow.rs
+  s_82116b7ae85d2f::t_e003e8d388b943 58-59,71,83
+tui/src/agent/orchestrator.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 1052
+tui/src/main.rs
+  s_82116b7ae85d2f::t_408d09531cbf88 63
+tui/src/session/layout.rs
+  s_82116b7ae85d2f::t_740bdd6f4c9c88 128-131
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 116
+  s_82116b7ae85d2f::t_7532f9c84deea9 28-29,117,124-127,132-136,262,271,401-407,423-425
+tui/src/cli/commands.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 41,53-55,393,405
+  s_82116b7ae85d2f::t_761e9599d76113 328,354
+tui/src/agent/state.rs
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 121-133
+  s_82116b7ae85d2f::t_ca278e38ef53d1 119-120
+tui/src/agent/patch/tests.rs
+  s_82116b7ae85d2f::t_be574cc48746e9 374-432
+  s_82116b7ae85d2f::t_332196c004e3dc 140,363
+tui/src/cli/fuzz.rs
+  s_82116b7ae85d2f::t_1a1b808a5053d3 98
+  s_82116b7ae85d2f::t_bdfeeefdd7993b 290,472
+  s_82116b7ae85d2f::t_bf6d1746fa6b0c 247-257,271,278-279
+  s_82116b7ae85d2f::t_59bbd51a66b3e7 428-430
+  s_82116b7ae85d2f::t_858f83270bcf35 217,281
+tui/src/agent/patch/vet.rs
+  s_82116b7ae85d2f::t_be574cc48746e9 408
+  s_82116b7ae85d2f::t_858f83270bcf35 114-115,136,139,215-219
+tui/src/agent/review.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 838
+tui/src/agent/tools.rs
+  s_82116b7ae85d2f::t_cfe49a00d51661 12,18-20
+gui/src/args.rs
+  s_82116b7ae85d2f::t_408d09531cbf88 68-70,109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cddc7805fc34c0f94d3381eca51c239852fdf7a5",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
