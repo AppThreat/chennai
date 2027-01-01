@@ -1,6 +1,6 @@
 //! A confirmed failure as a finding, so that triage, baselines and every export know it.
 
-use super::{Found, Run, State, store, words};
+use super::{Found, Run, State, known, store, words};
 use crate::agent::AgentCtx;
 use crate::agent::finding::{Confidence, Finding, FindingSet, Location, Origin};
 use crate::agent::process_note::ProcessNote;
@@ -36,7 +36,14 @@ fn places(project: &Path, run: &Run, found: &Found) -> (Location, Location) {
 
 fn remediation(found: &Found) -> String {
     let fix = match found.kind.as_str() {
+        "hang" if found.cwe == "CWE-1333" => "Write the expression so that it can match in one way only, or limit the length of what it is given.",
         "hang" => "Make each turn of the loop use up input, or remember which offsets were visited, and stop with an error when one comes back.",
+        "check" if found.cwe == "CWE-1321" => "Keep what the input names in a Map or in an object without a prototype, and refuse __proto__, constructor and prototype.",
+        "check" if found.cwe == "CWE-78" => "Start the program with a list of arguments and without a shell.",
+        "check" if found.cwe == "CWE-88" => "Put -- before arguments from the input, or refuse those that begin with a dash.",
+        "check" if found.cwe == "CWE-22" => "Resolve the path and refuse it when it is outside of its folder.",
+        "check" if found.cwe == "CWE-918" => "Ask only hosts that are on a list.",
+        "check" => "Make the code keep what the harness checks, or correct the harness where it expects too much.",
         "memory" => "Check a count or a length against the bytes that are left before memory is reserved for it.",
         "lost_result" => "Return an error, or say that the result is incomplete, when a record cannot be read.",
         "difference" => "Decide which result is right, and refuse an input that is not clear.",
@@ -55,7 +62,12 @@ pub fn finding(project: &Path, run: &Run, found: &Found) -> Finding {
     if let Some(package) = found.package() {
         reason.push_str(&format!(" The failing code is in {package}, at {}.", words::where_is(found)));
     }
-    reason.push_str(&format!(" {} A harness gave it the input. Whether others can send such an input to the project was not shown.", words::effect(found)));
+    reason.push_str(&format!(" {} A harness gave it the input. ", words::effect(found)));
+    // The analysis is no proof that this input passes, so the severity stays as it is.
+    reason.push_str(&match known::of(&known::known_reach(project), &run.file, &run.function).filter(|_| !run.function.is_empty()) {
+        Some(known) => format!("The analysis of the code says of the function: {}. Whether this input gets there unchanged was not shown.", known.how),
+        None => "Whether others can send such an input to the project was not shown.".to_string(),
+    });
     let steps: Vec<FlowStep> = found
         .stack
         .iter()

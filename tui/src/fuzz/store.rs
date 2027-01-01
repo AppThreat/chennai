@@ -3,7 +3,7 @@
 //! | name | what it is |
 //! |---|---|
 //! | `target.toml`, `harness/`, `generator/`, `seeds/`, `cases/` | the target, which a person can edit |
-//! | `build/` | the copy of the source and what was built of it |
+//! | `build/` | the copy of the source and what was built of it, only if the user has no cache folder outside of the project |
 //! | `runs/<id>/` | `run.json`, and the inputs that fail |
 //!
 //! A project can have targets in its repository, in `.chennai/fuzz/<target>/`. Those come first.
@@ -30,6 +30,8 @@ const RUN: &str = "run.json";
 const ACCEPTED: &str = "accepted.json";
 /// The parts of a target that are its own.
 const PARTS: [&str; 4] = ["harness", "generator", "seeds", "cases"];
+/// What the builds of all targets of a project take before the oldest go.
+const MOST_BUILDS: u64 = 3 << 30;
 const MOST_FILES: usize = 2000;
 const MOST_BYTES: u64 = 64 << 20;
 
@@ -153,6 +155,45 @@ pub fn read_back(path: &Path, most: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     file.take(most).read_to_end(&mut bytes).map_err(|e| wrong(e.to_string()))?;
     Ok(bytes)
+}
+
+/// Where the copy of the source and the build of `target` go. Inside the project every analyzer would
+/// read that copy as more code of the project.
+pub fn build_folder(project: &Path, target: &Target) -> PathBuf {
+    let outside = || crate::bom::atom_cache::builds(&places::project(project), &target.spec.name);
+    let inside = places::resolved(&target.state).starts_with(places::resolved(project));
+    let Some(build) = inside.then(outside).flatten() else { return target.state.join(BUILD) };
+    if let Some(all) = build.parent() {
+        trim_builds(all, &folder(project), &target.spec.name, MOST_BUILDS);
+    }
+    build
+}
+
+/// Remove the builds in `all` that were used the longest ago, until the rest takes at most `most` bytes. One that
+/// a run holds stays, and so does that of `own`. A build that is gone is made again.
+fn trim_builds(all: &Path, targets: &Path, own: &str, most: u64) {
+    let entries = std::fs::read_dir(all).into_iter().flatten().flatten();
+    let mut builds: Vec<_> = entries
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| {
+            let (bytes, _) = crate::bom::atom_cache::contents(&e.path());
+            // The key is written at the end of a build, and a run leaves its time as it is.
+            let used = e.path().metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            (used, bytes, e)
+        })
+        .collect();
+    let mut size: u64 = builds.iter().map(|b| b.1).sum();
+    builds.sort_by_key(|b| b.0);
+    for (_, bytes, entry) in builds {
+        if size <= most {
+            return;
+        }
+        let name = entry.file_name();
+        let held = std::fs::File::open(targets.join(&name).join(LOCK)).is_ok_and(|lock| lock.try_lock().is_err());
+        if name != own && !held && std::fs::remove_dir_all(entry.path()).is_ok() {
+            size -= bytes;
+        }
+    }
 }
 
 /// Make the folder at `path` below the state root, and refuse a link on the way.
@@ -335,5 +376,30 @@ pub fn asked(project: &Path, run: &Run) -> Option<Ask> {
         b"pause" => Some(Ask::Pause),
         b"stop" => Some(Ask::Stop),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_builds_go_when_they_take_too_much_and_held_ones_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (all, targets) = (dir.path().join("all"), dir.path().join("fuzz"));
+        for (at, name) in ["held", "old", "new", "own"].into_iter().enumerate() {
+            std::fs::create_dir_all(all.join(name)).unwrap();
+            std::fs::create_dir_all(targets.join(name)).unwrap();
+            std::fs::write(all.join(name).join("bin"), [0; 100]).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + at as u64);
+            std::fs::File::open(all.join(name)).unwrap().set_modified(time).unwrap();
+        }
+        let lock = std::fs::File::create(targets.join("held").join(LOCK)).unwrap();
+        lock.lock().unwrap();
+        trim_builds(&all, &targets, "own", 400);
+        assert!(all.join("old").exists());
+        trim_builds(&all, &targets, "own", 300);
+        let there = |name: &str| all.join(name).exists();
+        assert!(there("held") && !there("old") && there("new") && there("own"));
     }
 }

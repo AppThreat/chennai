@@ -6,7 +6,7 @@ use chennai::agent::report::MinSeverity;
 use chennai::agent::{self, AgentCtx};
 use chennai::config::Config;
 use chennai::fuzz::store::{self, Ask, Writer};
-use chennai::fuzz::{Limits, NOT_ALLOWED, Run, State, Verdict, judge, prepare, run, targets, words};
+use chennai::fuzz::{Limits, NOT_ALLOWED, Run, State, Verdict, judge, known, prepare, run, targets, words};
 use chennai::session;
 use chennai::shared::programs::RealPath;
 use chennai::shared::{places, run as processes};
@@ -108,20 +108,23 @@ fn model(project: &Path, o: &FuzzModel) -> Option<AgentCtx> {
     }
     let provider = agent::create_provider(&config).unwrap_or_else(|e| refuse(&format!("provider: {e}")));
     let mut ctx = AgentCtx { orchestrate: false, token_budget: o.token_budget, ..AgentCtx::new(provider, &config) };
+    // A harness, a generator and the cases come in one call, which must not be cut off.
+    ctx.max_tokens = ctx.max_tokens.max(32_000);
     ctx.source_root = Some(project.to_string_lossy().into_owned());
     Some(ctx)
 }
 
 pub fn run(command: &FuzzCommand) -> Outcome {
     match command {
-        FuzzCommand::Targets { path, since, no_analysis, engine, all, json } => {
-            list_targets(&project(path), since.as_deref(), *no_analysis, engine.as_deref(), *all, *json)
+        FuzzCommand::Targets { path, since, no_analysis, slices, engine, all, json } => {
+            let from = From { no_analysis: *no_analysis, slices: slices.as_deref(), engine: engine.as_deref() };
+            list_targets(&project(path), since.as_deref(), &from, *all, *json)
         }
-        FuzzCommand::Prepare { target, path, template, program, build, seed_dir, repair, replace, model, json } => {
+        FuzzCommand::Prepare { target, path, template, program, build, seed_dir, repair, allow_fuzz, image, no_analysis, slices, engine, replace, model, json } => {
             let project = project(path);
             begin(&project);
             let _recording = session::Recording::start(&project, &store::folder(&project));
-            let how = How { template: *template, program: program.as_deref(), build: build.as_deref(), seed_dir: seed_dir.as_deref(), repair: *repair, replace: *replace };
+            let how = How { template: *template, program: program.as_deref(), build: build.as_deref(), seed_dir: seed_dir.as_deref(), repair: *repair, replace: *replace, try_out: *allow_fuzz, image: image.as_deref(), from: From { no_analysis: *no_analysis, slices: slices.as_deref(), engine: engine.as_deref() } };
             write(&project, target, &how, model, *json)
         }
         FuzzCommand::Run { target, path, options } => {
@@ -229,6 +232,7 @@ fn go(project: &Path, target: store::Target, new: Run, o: &FuzzRun, asked: &run:
     let mut last = (State::Failed, String::new());
     let quiet = !io::stderr().is_terminal();
     let id = new.id.clone();
+    let (by_model, name) = (target.writer == Writer::Model, new.target.clone());
     eprintln!("[fuzz] Run {id} of {}, at most {} of inputs. Ctrl-C pauses it.", new.target, words::time(new.budget));
     let result = run::go(project, target, new, asked, &cancel, &mut |run, what| {
         if what.is_empty() {
@@ -248,7 +252,14 @@ fn go(project: &Path, target: store::Target, new: Run, o: &FuzzRun, asked: &run:
     if last.1 == "\r" {
         eprintln!();
     }
-    let run = result.unwrap_or_else(|why| refuse(&why));
+    let run = result.unwrap_or_else(|why| {
+        let hint = if by_model && why.starts_with("the harness was not built") {
+            format!("\nHave the model correct it: chennai fuzz prepare {name} --repair --allow-fuzz")
+        } else {
+            String::new()
+        };
+        refuse(&format!("{why}{hint}"))
+    });
     let set = chennai::fuzz::finding::said(project, &run);
     if run.state != State::Paused {
         let folder = match &o.reports_dir {
@@ -286,20 +297,28 @@ fn fails(set: &agent::finding::FindingSet, at_least: MinSeverity) -> bool {
     set.findings.iter().any(|f| f.asserted && f.severity <= least)
 }
 
-fn list_targets(project: &Path, since: Option<&str>, no_analysis: bool, engine: Option<&str>, all: bool, as_json: bool) -> Outcome {
+fn list_targets(project: &Path, since: Option<&str>, from: &From<'_>, all: bool, as_json: bool) -> Outcome {
     let only: Option<BTreeSet<String>> = since.map(|rev| {
         agent::change::Change::since(project, rev).unwrap_or_else(|e| refuse(&e)).info.files.into_iter().collect()
     });
     let mut note = None;
-    let reach = if no_analysis {
-        targets::known_reach(project)
+    let reach = if let Some(slices) = from.slices {
+        known::from_slices(project, slices).unwrap_or_else(|e| refuse(&e))
+    } else if from.no_analysis {
+        known::known_reach(project)
     } else {
         begin(project);
         let _recording = session::Recording::start(project, &chennai::startup::default_reports_dir(project));
-        targets::reach(project, engine).unwrap_or_else(|why| {
-            note = Some(format!("Where untrusted input goes is not known, because the code was not analyzed: {why}"));
-            Default::default()
-        })
+        match known::reach(project, from.engine, &mut |what| eprintln!("[fuzz] {what}")) {
+            Ok((reach, missing)) => {
+                note = Some(missing.join("\n")).filter(|m| !m.is_empty());
+                reach
+            }
+            Err(why) => {
+                note = Some(format!("Where untrusted input goes is not known, because the code was not analyzed: {why}"));
+                Default::default()
+            }
+        }
     };
     let found = targets::find(project, &reach, only.as_ref()).unwrap_or_else(|e| refuse(&e));
     if as_json {
@@ -307,7 +326,7 @@ fn list_targets(project: &Path, since: Option<&str>, no_analysis: bool, engine: 
         return Ok(());
     }
     if found.is_empty() {
-        println!("No function that reads input was found in Go, Rust or C. A program can be a target: chennai fuzz prepare NAME --program 'cmd {{file}}'");
+        println!("No function that reads input was found in Go, Rust, C or JavaScript. A program can be a target: chennai fuzz prepare NAME --program 'cmd {{file}}'");
     }
     let shown = if all { found.len() } else { 20 };
     for target in found.iter().take(shown) {
@@ -333,6 +352,41 @@ struct How<'a> {
     seed_dir: Option<&'a str>,
     repair: bool,
     replace: bool,
+    try_out: bool,
+    image: Option<&'a str>,
+    from: From<'a>,
+}
+
+/// Where the knowledge of untrusted input comes from.
+struct From<'a> {
+    no_analysis: bool,
+    slices: Option<&'a Path>,
+    engine: Option<&'a str>,
+}
+
+/// How often the model may correct what it wrote.
+const REPAIRS: u32 = 3;
+
+/// Build what the model wrote, and give it back with what is wrong until it works.
+fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &How<'_>, first: prepare::Prepared) -> Result<prepare::Prepared, String> {
+    let options = run::Options { image: how.image.map(String::from), ..Default::default() };
+    let mut prepared = first;
+    for round in 0..=REPAIRS {
+        let target = store::load(project, &prepared.name)?;
+        let Some(wrong) = run::try_out(project, target, &options, &ctx.cancel, &mut |what| eprintln!("[fuzz] {what}"))? else {
+            eprintln!("[fuzz] It builds, and its valid files are read.");
+            return Ok(prepared);
+        };
+        let start: Vec<&str> = wrong.lines().filter(|l| !l.trim().is_empty()).take(6).collect();
+        eprintln!("[fuzz] {}", agent::markdown::visible(&start.join("\n  ")));
+        if round == REPAIRS {
+            eprintln!("[fuzz] The model did not get it right in {REPAIRS} tries. Correct it yourself, or try again with --repair.");
+            break;
+        }
+        eprintln!("[fuzz] The model corrects it ({} of {REPAIRS}).", round + 1);
+        prepared = prepare::by_model(ctx, project, &prepare::Asked { repair: Some(&wrong), ..*asked }, &mut |what| eprintln!("[fuzz] {what}"))?;
+    }
+    Ok(prepared)
 }
 
 fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: bool) -> Outcome {
@@ -344,21 +398,45 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
         // The person gave the commands, so there is nothing that they have not seen.
         prepare::save(project, &spec, &Vec::new(), Writer::Chennai, how.replace)
     } else {
-        let found = targets::find(project, &Default::default(), None).unwrap_or_else(|e| refuse(&e));
+        let reach = match how.from.slices {
+            Some(slices) => known::from_slices(project, slices).unwrap_or_else(|e| refuse(&e)),
+            None => known::known_reach(project),
+        };
+        let found = targets::find(project, &reach, None).unwrap_or_else(|e| refuse(&e));
         let known = found.iter().find(|t| t.name == asked || t.function == asked);
         let name = known.map_or_else(|| prepare::name_of(asked), |k| k.name.clone());
         let ctx = (!how.template).then(|| model(project, o)).flatten();
         match (ctx, known) {
             // What the project has needs no harness.
             (_, Some(target)) if !target.existing.is_empty() => prepare::by_template(project, target, how.replace),
-            (Some(ctx), known) => {
+            (Some(mut ctx), known) => {
                 processes::stop_softly(&ctx.cancel);
-                eprintln!("[fuzz] A model reads the code and writes the harness. Nothing is run.");
+                let mut say = |what: &str| eprintln!("[fuzz] {what}");
+                let (file, function) = known.map_or(("", ""), |k| (k.file.as_str(), k.function.as_str()));
+                let facts = if how.from.no_analysis {
+                    known::Facts::default()
+                } else if how.from.slices.is_some() {
+                    known::Facts { told: known::said(&reach, file, function), ..Default::default() }
+                } else {
+                    known::open(&mut ctx, project, how.from.engine, file, function, &mut say)
+                };
+                for missing in &facts.missing {
+                    say(&format!("Not known: {}", agent::markdown::visible(missing)));
+                }
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    processes::exit(130);
+                }
+                eprintln!("[fuzz] A model reads the code and writes the harness, which can take some minutes.{}", if how.try_out { "" } else { " Nothing is run." });
                 let log = how.repair.then(|| {
                     let path = store::folder(project).join(&name).join("build.log");
                     String::from_utf8_lossy(&store::read_back(&path, 1 << 20).unwrap_or_else(|e| refuse(&e))).into_owned()
                 });
-                let written = prepare::by_model(&ctx, project, &name, asked, known, log.as_deref(), how.replace);
+                let wanted = prepare::Asked { name: &name, text: asked, known, facts: &facts.told, repair: log.as_deref(), replace: how.replace };
+                let written = prepare::by_model(&ctx, project, &wanted, &mut say);
+                let written = match written {
+                    Ok(first) if how.try_out => corrected(&ctx, project, &wanted, how, first),
+                    written => written,
+                };
                 let used = ctx.token_ledger.lock().unwrap().snapshot();
                 eprintln!("[fuzz] {} tokens.", agent::budget::weighted_tokens(&used));
                 if ctx.cancel.load(Ordering::Relaxed) {
@@ -387,7 +465,7 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
     for file in &prepared.files {
         println!("  {}", prepared.folder.join(file).display());
     }
-    println!("Nothing was run. Next: chennai fuzz run {} --allow-fuzz", prepared.name);
+    println!("{}Next: chennai fuzz run {} --allow-fuzz", if how.try_out { "" } else { "Nothing was run. " }, prepared.name);
     Ok(())
 }
 

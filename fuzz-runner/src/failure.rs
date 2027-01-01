@@ -161,6 +161,20 @@ pub fn read(output: &str, ended: Ended) -> Option<Failure> {
         if trimmed.starts_with("thread '") && trimmed.contains(" panicked at ") {
             return Some(rust_panic(trimmed, rest));
         }
+        // A harness that checks something says so, in any language.
+        if let Some(what) = trimmed.strip_prefix("Uncaught ").unwrap_or(trimmed).strip_prefix("CHECK FAILED: ")
+            && ended.exit != Some(0)
+        {
+            return found(Kind::Check, what, node_frames(&rest[1..]));
+        }
+        if trimmed.starts_with("FATAL ERROR: ") && trimmed.contains("JavaScript heap out of memory") {
+            return found(Kind::Memory, "JavaScript heap out of memory", Vec::new());
+        }
+        if let Some(what) = node_defect(trimmed)
+            && rest.iter().any(|l| l.starts_with("Node.js v"))
+        {
+            return found(Kind::Panic, what, node_frames(&rest[1..]));
+        }
         let go = trimmed.strip_prefix("panic: ").map(|w| (Kind::Panic, w)).or_else(|| {
             trimmed.strip_prefix("fatal error: ").map(|w| {
                 (if w.contains("out of memory") || w.contains("cannot allocate memory") { Kind::Memory } else { Kind::Panic }, w)
@@ -289,6 +303,40 @@ fn without_hash(function: &str) -> String {
     }
 }
 
+/// An error of JavaScript that no code throws on purpose about its input.
+fn node_defect(line: &str) -> Option<&str> {
+    let line = line.strip_prefix("Uncaught ").unwrap_or(line);
+    let class = line.split([':', ' ']).next()?;
+    let meant = !["TypeError", "RangeError", "ReferenceError", "EvalError", "InternalError", "AssertionError"].contains(&class);
+    (!meant && line.contains(": ")).then_some(line)
+}
+
+/// Lines such as `    at parse (file:///work/src/a.js:3:9)` and `    at async file:///work/src/a.js:3:9`.
+pub fn node_frames(lines: &[&str]) -> Vec<Frame> {
+    let mut out = Vec::new();
+    for line in lines.iter().take_while(|l| l.trim_start().starts_with("at ")) {
+        let line = line.trim_start().trim_start_matches("at ").trim_start_matches("async ");
+        let (function, place) = match line.strip_suffix(')').and_then(|l| l.rsplit_once(" (")) {
+            Some((function, place)) => (function, place),
+            None => ("", line),
+        };
+        let (file, line) = place_of(place).unwrap_or_default();
+        let file = file.trim_start_matches("file://").to_string();
+        let function = if function.contains("<anonymous>") { "" } else { function };
+        out.push(Frame { function: function.trim_start_matches("new ").to_string(), file, line });
+        if out.len() == MAX_FRAMES {
+            break;
+        }
+    }
+    out
+}
+
+/// Where a program in Node was when its time was nearly up.
+pub fn node_asked(output: &str) -> Vec<Frame> {
+    let Some(at) = output.rfind("Still running:\n") else { return Vec::new() };
+    node_frames(&output[at..].lines().skip(1).collect::<Vec<_>>())
+}
+
 /// Where a Go program is that was asked to stop: the goroutine that works, and then the one that the
 /// program began with, which names the function that was entered. Those of Go itself are left out.
 pub fn go_asked(output: &str) -> Vec<Frame> {
@@ -380,12 +428,24 @@ impl Failure {
         self.frames.iter().filter(move |f| is_project(&f.file))
     }
 
+    /// Whether JavaScript was in a regular expression, which is a function without a file.
+    pub fn in_expression(&self) -> bool {
+        let matches = |f: &Frame| f.file.is_empty() && ["RegExp.", "String."].iter().any(|s| f.function.starts_with(s));
+        self.frames.first().is_some_and(matches)
+    }
+
     /// What is the same for two inputs that fail for one reason: the kind, and the innermost functions
     /// of the project. Without any the summary stands in, and it always does for a difference.
     pub fn signature(&self, is_project: impl Fn(&str) -> bool) -> String {
         // Where in its loop a program is when it is asked differs from one time to the next. The function
         // that the project was entered by does not.
         if self.kind == Kind::Hang {
+            // A regular expression that does not end is at one place, and that place tells it apart.
+            if self.in_expression()
+                && let Some(frame) = self.own(&is_project).find(|f| !f.function.is_empty())
+            {
+                return format!("hang|expression|{}", frame.function);
+            }
             let entry = self.own(is_project).filter(|f| !f.function.is_empty()).last();
             return format!("hang||{}", entry.map_or("", |f| f.function.as_str()));
         }
@@ -414,15 +474,21 @@ impl Failure {
         let what = self.summary.to_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| what.contains(w));
         match self.kind {
-            Kind::Hang => return "CWE-835",
             Kind::LostResult => return "CWE-755",
             Kind::Difference => return "CWE-436",
+            Kind::Check if has(&[".prototype"]) => return "CWE-1321",
+            Kind::Check if has(&["command run by a shell", "names the program"]) => return "CWE-78",
+            Kind::Check if has(&["gives an option to the program"]) => return "CWE-88",
+            Kind::Check if has(&["file outside of the project"]) => return "CWE-22",
+            Kind::Check if has(&["names the host"]) => return "CWE-918",
             Kind::Check => return "CWE-20",
+            Kind::Hang if has(&["regular expression"]) => return "CWE-1333",
+            Kind::Hang => return "CWE-835",
             _ => {}
         }
-        if has(&["stack overflow", "stack-overflow"]) {
+        if has(&["stack overflow", "stack-overflow", "maximum call stack"]) {
             "CWE-674"
-        } else if self.kind == Kind::Memory || has(&["makeslice", "capacity overflow", "cap out of range"]) {
+        } else if self.kind == Kind::Memory || has(&["makeslice", "capacity overflow", "cap out of range", "invalid string length", "invalid array length", "allocation failed"]) {
             "CWE-789"
         } else if has(&["use-after"]) {
             "CWE-416"
@@ -586,5 +652,47 @@ mod tests {
                      "ERROR: AddressSanitizer: é\nREAD of size é", ": runtime error: ", "goroutine \n\t\n)(", "a::héééééééé"] {
             let _ = read(text, EXIT).map(|f| (f.signature(|_| true), f.cwe()));
         }
+    }
+
+    #[test]
+    fn errors_of_javascript() {
+        let text = "Running: /tmp/inputs/i-0\nUncaught TypeError: Cannot read properties of undefined (reading 'x')\n\
+                    \x20   at Object.parse (file:///work/src/lib/a.js:3:9)\n    at async file:///work/target/harness/harness.mjs:4:3\n\nNode.js v26.0.0\n";
+        let failure = read(text, Ended { exit: Some(70), signal: None }).unwrap();
+        assert_eq!((failure.kind, failure.cwe()), (Kind::Panic, "CWE-248"));
+        assert_eq!(failure.frames[0], Frame { function: "Object.parse".into(), file: "/work/src/lib/a.js".into(), line: Some(3) });
+        // A reader that refuses a damaged file, and a text that only looks like an error.
+        for other in [text.replace("TypeError", "SyntaxError"), text.replace("Node.js v", "node ")] {
+            assert!(read(&other, Ended { exit: Some(70), signal: None }).is_none());
+        }
+        let deep = text.replace("Cannot read properties of undefined (reading 'x')", "Maximum call stack size exceeded");
+        assert_eq!(read(&deep, EXIT).unwrap().cwe(), "CWE-674");
+    }
+
+    #[test]
+    fn what_a_harness_checks_has_the_weakness_that_it_shows() {
+        let of = |what: &str| {
+            let text = format!("Uncaught CHECK FAILED: {what}\n    at set (file:///work/src/a.js:3:9)\n");
+            let failure = read(&text, Ended { exit: Some(70), signal: None }).unwrap();
+            assert_eq!((failure.kind, failure.frames.len()), (Kind::Check, 1));
+            failure.cwe()
+        };
+        assert_eq!(of("the input changes Object.prototype: \"x\""), "CWE-1321");
+        assert_eq!(of("the input gets a command run by a shell: \"ls\""), "CWE-78");
+        assert_eq!(of("the input gets a file outside of the project read: \"/x\""), "CWE-22");
+        assert_eq!(of("the sum is wrong"), "CWE-20");
+        assert!(read("CHECK FAILED: no\n", Ended { exit: Some(0), signal: None }).is_none());
+    }
+
+    #[test]
+    fn two_expressions_that_hang_are_two_failures() {
+        let of = |function: &str| {
+            let text = format!("Still running:\n    at RegExp.test (<anonymous>)\n    at {function} (file:///work/src/a.js:3:9)\n    at parse (file:///work/src/a.js:9:9)\n");
+            Failure { kind: Kind::Hang, summary: String::new(), frames: node_asked(&text) }.signature(own)
+        };
+        assert_eq!(of("one"), "hang|expression|one");
+        assert_ne!(of("one"), of("other"));
+        let loops = Failure { kind: Kind::Hang, summary: String::new(), frames: node_asked("Still running:\n    at one (/work/src/a.js:3:9)\n    at parse (/work/src/a.js:9:9)\n") };
+        assert_eq!(loops.signature(own), "hang||parse");
     }
 }

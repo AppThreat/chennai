@@ -16,11 +16,16 @@ When the reader gives back records, print `record <text>` on standard output for
 - **go**: `harness/main.go`, package `main`. It is built inside the module of the project, so it can import its packages, also internal ones, and what `go.sum` names.
 - **rust**: `harness/Cargo.toml` with a `[[bin]]` named `harness`, an empty `[workspace]`, and a path dependency on the crate at `../../src/<its folder>`, and `harness/main.rs`. Only stable Rust and the crates of the project's lock file.
 - **c**: `harness/harness.c` with `int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`. chennai adds the `main`, builds all C files of the project that have no `main` with the address and undefined-behaviour sanitizers, and puts the folders with headers on the include path. Give `build` a command only if that cannot work; it then has to make `/work/bin/target`.
+- **javascript**: `harness/harness.mjs`, also for TypeScript that Node can run as it is. It exports `fuzz(data, path)`, which may be asynchronous and gets one input as a `Buffer` and as a file. chennai calls it for each file and prints `Running:` itself. Import the code of the project from `../../src/<its file>`. The packages that `package.json` names are there. Let every error through: chennai takes a `TypeError`, a `RangeError` and a failed assertion for a defect, and any other error for the answer of the reader. Put files that the reader needs beside its input into a new folder in `/tmp`, and remove it at the end.
 - **program**: anything else. `run` is the command with `{file}` or `{files}`, and `build` is what has to happen before. The project is at `/work/src`, your files are at `/work/target`.
+
+A harness can also check what always has to hold, such as that a name from the input stays inside of its folder, or that what was written is read back the same. It then prints `CHECK FAILED: <what is wrong>` on standard error and ends with status 70. In JavaScript it calls `check(condition, "what is wrong")`, which is there without an import. Check only what the code or its documentation promises, because each failed check is reported as a defect.
+
+In JavaScript chennai sees some more by itself: a changed `Object.prototype`, and a command, an option of a command, a file outside of the project or a host that has `chennai-mark` in its name. So call the function that uses what was read, and not only the one that reads it, and write cases in which the input holds `__proto__`, `$(chennai-mark)`, `--chennai-mark=1`, `../../../../chennai-mark` and `https://chennai-mark.invalid/` where it has names, paths and addresses.
 
 ## The generator
 
-It is one file without dependencies, `generator/main.go`, `generator/main.rs` or `generator/main.c`. It gets two folders as arguments. It writes valid files into the first, in every variant of the format that the reader knows: each version, byte order, page or block size, compression and record type, small and large, with one and with many records. It writes files with one suspected defect each into the second. It gives the same files each time.
+It is one file without dependencies, `generator/main.go`, `generator/main.rs`, `generator/main.c` or `generator/main.mjs`, in the language of the harness. Keep it short and plain, because it has to compile without a try: one function that builds a file from its parts, and one call for each file. Small text files can go into `seeds/` and `cases/` as they are, without a generator. It gets two folders as arguments. It writes valid files into the first, in every variant of the format that the reader knows: each version, byte order, page or block size, compression and record type, small and large, with one and with many records. It writes files with one suspected defect each into the second. It gives the same files each time. Where the project has sample files that fit, name them in `seed_files` instead of writing them again.
 
 Beside a file `x` it can write two more:
 
@@ -38,6 +43,8 @@ Look for these in the code, and write a file for each place where the code does 
 - a file that ends in the middle of a structure
 - one long string that thousands of records share, which is copied for each
 - a damaged record between valid ones, which the reader skips or stops at without an error
+- a record of a kind that the reader does not know, between valid ones
+- in a text: a regular expression with a repetition inside of a repetition, or two next to each other that match the same, with a text of a hundred thousand characters that matches nearly to its end; and deep nesting
 
 Each case differs from a valid file in that one thing, and its sizes and checksums are right again after the change, so that the reader gets to the code that you mean. Name it after the defect, and say in `about` what you expect at which line. Add one with `control: true` for each unusual form that is still valid. A suspicion that turns out to be wrong costs nothing; a case that is refused at the first check shows nothing.
 

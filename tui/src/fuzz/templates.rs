@@ -52,6 +52,11 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// Gives inputs to a harness in JavaScript, and looks for those that reach new code.
+pub const NODE: &str = include_str!("node.mjs");
+/// Where it is in the container.
+pub const NODE_AT: &str = "/work/driver.mjs";
+
 pub type Files = Vec<(String, Vec<u8>)>;
 
 /// The nearest folder above `file` that has a file `name`, relative to the project.
@@ -68,6 +73,58 @@ pub fn folder_with(project: &Path, file: &str, name: &str) -> Option<String> {
 
 fn text_of(project: &Path, file: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&store::read_back(&project.join(file), 4 << 20)?).into_owned())
+}
+
+/// The most sample files of the project that a template starts from, and the size of one.
+const MOST_SAMPLES: usize = 24;
+const MOST_SAMPLE: u64 = 1 << 20;
+
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]([^"'`\n\s]{3,200}\.[\w-]{1,20}|[^"'`\n\s]*/[^"'`\n\s]{1,200})["'`]"#).expect("the pattern is valid"));
+
+/// The files of the project that its tests give to `function`: those that are named right after it.
+pub fn samples(project: &Path, function: &str) -> Vec<String> {
+    let bare = function.rsplit(['.', ':']).next().unwrap_or(function);
+    let Ok(all) = crate::agent::patch::project_files(project) else { return Vec::new() };
+    let all: std::collections::BTreeSet<String> = all.into_iter().collect();
+    let mut out: Vec<String> = Vec::new();
+    for file in all.iter().filter(|f| super::fix::is_test(f)) {
+        let code = ["go", "rs", "c", "cc", "cpp", "js", "mjs", "cjs", "ts"].contains(&file.rsplit('.').next().unwrap_or_default());
+        let Some(text) = code.then(|| text_of(project, file).ok()).flatten() else { continue };
+        for (at, _) in text.match_indices(bare) {
+            let after = &text[at + bare.len()..];
+            let called = after.starts_with('(') && !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            if !called {
+                continue;
+            }
+            let end = after.char_indices().nth(240).map_or(after.len(), |(at, _)| at);
+            let Some(path) = QUOTED.captures(&after[..end]).and_then(|c| c.get(1)) else { continue };
+            let path = path.as_str().trim_start_matches("./");
+            let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+            // From the root of the project, or from the folder of the test.
+            let mut beside: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+            for part in path.split('/') {
+                if part == ".." { beside.pop(); } else { beside.push(part) }
+            }
+            let named = [path.to_string(), beside.join("/")].into_iter().find(|p| all.contains(p));
+            let Some(named) = named.filter(|n| !out.contains(n)) else { continue };
+            if project.join(&named).symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MOST_SAMPLE) {
+                out.push(named);
+            }
+            if out.len() == MOST_SAMPLES {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// Sample files of the project, as files of `seeds/`.
+pub fn sample_files(project: &Path, samples: &[String]) -> Result<Files, String> {
+    let give = |(number, sample): (usize, &String)| {
+        let name: String = sample.rsplit('/').next().unwrap_or(sample).chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+        Ok((format!("seeds/sample-{number}-{}", name.trim_start_matches('.')), store::read_back(&project.join(sample), MOST_SAMPLE)?))
+    };
+    samples.iter().enumerate().map(give).collect()
 }
 
 /// The target and its files for a function or a fuzz test that was found.
@@ -99,9 +156,11 @@ pub fn write(project: &Path, target: &Target) -> Result<(Spec, Files), String> {
         Language::Go => go(project, target)?,
         Language::Rust => rust(project, target)?,
         Language::C => c(project, target)?,
+        Language::Javascript => javascript(project, target)?,
         Language::Program => return Err("a program needs --program with its command".into()),
     };
     spec.directory = directory;
+    files.extend(sample_files(project, &samples(project, &target.function))?);
     files.extend(harness.into_iter().map(|(name, text)| (format!("harness/{name}"), text.into_bytes())));
     Ok((spec, files))
 }
@@ -151,7 +210,7 @@ fn go(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>)
         return Err(needs_more());
     }
     let module = folder_with(project, &target.file, "go.mod").ok_or("there is no go.mod above the file")?;
-    let text = text_of(project, &format!("{module}/go.mod").trim_start_matches('/').to_string())?;
+    let text = text_of(project, format!("{module}/go.mod").trim_start_matches('/'))?;
     let name = text.lines().find_map(|l| l.trim().strip_prefix("module ")).ok_or("go.mod names no module")?;
     let name = name.split("//").next().unwrap_or(name).trim().trim_matches('"');
     let folder = target.file.rsplit_once('/').map_or("", |(f, _)| f);
@@ -284,6 +343,91 @@ fn rust(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)
     Ok((directory, vec![("Cargo.toml".into(), cargo), ("main.rs".into(), code)]))
 }
 
+/// The parameters of a function in JavaScript. A comma inside of a default or a pattern divides nothing.
+pub fn javascript_parameters(text: &str) -> Vec<String> {
+    let (mut out, mut depth) = (vec![String::new()], 0i32);
+    for c in text.chars() {
+        match c {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        out.last_mut().expect("there is one").push(c);
+    }
+    out.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+fn javascript(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>), String> {
+    let function = &target.function;
+    if function.contains('.') {
+        return Err(format!("{function} {BY_HAND}"));
+    }
+    if !super::spec::is_inside(&target.file) {
+        return Err("the path of the file is not plain".into());
+    }
+    let directory = folder_with(project, &target.file, "package.json").ok_or("there is no package.json above the file")?;
+    let input = match target.input.as_str() {
+        "bytes" => "data",
+        "path" => "path",
+        "string" => "data.toString()",
+        _ => return Err(format!("{function} {BY_HAND}")),
+    };
+    let mut arguments = vec![input.to_string()];
+    for parameter in javascript_parameters(&target.parameters).iter().skip(1) {
+        // What has a default, or may be left out, is left to the function.
+        if parameter.contains('=') || parameter.starts_with("...") || parameter.split(':').next().is_some_and(|n| n.trim().ends_with('?')) {
+            break;
+        }
+        // A failure that comes only from a missing argument would be no defect.
+        arguments.push(javascript_argument(parameter).ok_or_else(|| format!("{function} {BY_HAND}"))?.into());
+    }
+    let input = arguments.join(", ");
+    let code = format!(
+        "// Gives an input to {function}. `chennai fuzz run` calls `fuzz` for each, in a container. You can\n\
+         // change it: print \"record <text>\" for each record and \"ok\" when the reader reports success, to find\n\
+         // records that it leaves out, and call check(ok, \"what is wrong\") for what always has to hold.\n\
+         import * as target from \"../../src/{}\";\n\n\
+         export async function fuzz(data, path) {{\n  const call = target.{function} ?? target.default?.{function} ?? target.default;\n  \
+         await call({input});\n}}\n",
+        target.file
+    );
+    Ok((directory, vec![("harness.mjs".into(), code)]))
+}
+
+/// A plain value for a parameter that has to be given, by its type or its name.
+fn javascript_argument(parameter: &str) -> Option<&'static str> {
+    let (name, kind) = parameter.split_once(':').unwrap_or((parameter, ""));
+    let name = name.trim().to_lowercase();
+    let ends = |words: &[&str]| words.iter().any(|w| name.ends_with(w));
+    let starts = |words: &[&str]| words.iter().any(|w| name.starts_with(w));
+    match kind.trim() {
+        "string" => return Some("\"a\""),
+        "number" => return Some("0"),
+        "boolean" => return Some("false"),
+        k if k.ends_with("[]") => return Some("[]"),
+        _ => {}
+    }
+    if parameter.starts_with('{') || ends(&["options", "opts", "config", "map", "hashes", "metadata", "props", "properties", "cache", "env", "info", "object"]) {
+        Some("{}")
+    } else if ends(&["list", "array", "names", "args", "packages", "pkgs", "files", "dirs", "lines"]) {
+        Some("[]")
+    } else if ends(&["file", "filename", "path"]) {
+        Some("path")
+    } else if ends(&["dir", "root", "directory", "folder", "cwd"]) {
+        Some("\"/tmp\"")
+    } else if starts(&["is", "has", "should", "allow", "include", "only", "skip", "use"]) {
+        Some("false")
+    } else if ends(&["name", "type", "version", "url", "purl", "language", "group", "scope", "prefix", "kind"]) {
+        Some("\"a\"")
+    } else {
+        None
+    }
+}
+
 static C_RETURNS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_][\w \t*]*$").expect("the pattern is valid"));
 
 fn c(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>), String> {
@@ -352,6 +496,9 @@ fn c(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>),
 // Builds
 // ---------------------------------------------------------------------------
 
+/// A `rust-toolchain.toml` can ask for a toolchain that would have to be fetched. The one of the image is used.
+const OWN_TOOLCHAIN: &str = "if own=$(cd / && rustup default 2>/dev/null); then export RUSTUP_TOOLCHAIN=\"${own%% *}\"; fi\n";
+
 /// A script that runs one test of the project, where the target is built otherwise.
 pub fn test_script(spec: &Spec, command: &str) -> String {
     let directory = format!("/work/src/{}", spec.directory);
@@ -361,7 +508,7 @@ pub fn test_script(spec: &Spec, command: &str) -> String {
                          export GOCACHE=/work/cache/go GOMODCACHE=/work/cache/mod GOPATH=/work/cache/path GOTMPDIR=/work/cache\n"
             .to_string(),
         Language::Rust => format!(
-            "export CARGO_HOME=/work/cache/cargo CARGO_TARGET_DIR=/work/cache/target CARGO_NET_OFFLINE=true\n{UNPACK_CRATES}\n"
+            "export CARGO_HOME=/work/cache/cargo CARGO_TARGET_DIR=/work/cache/target CARGO_NET_OFFLINE=true\n{OWN_TOOLCHAIN}{UNPACK_CRATES}\n"
         ),
         _ => String::new(),
     };
@@ -404,6 +551,7 @@ pub fn build_script(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> 
         }
         Language::Rust => {
             out.push_str("export CARGO_HOME=/work/cache/cargo CARGO_TARGET_DIR=/work/cache/target CARGO_NET_OFFLINE=true\n");
+            out.push_str(OWN_TOOLCHAIN);
             out.push_str(UNPACK_CRATES);
             let checks = "-Cdebug-assertions -Coverflow-checks -Cdebuginfo=1";
             if spec.existing.is_empty() {
@@ -444,6 +592,20 @@ pub fn build_script(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> 
                 out.push_str(
                     "if [ -f /work/target/generator/main.c ]; then\n  cc -O1 -o /work/bin/generator /work/target/generator/main.c -lm\n  \
                      /work/bin/generator /work/made/seeds /work/made/cases\nfi\n",
+                );
+            }
+        }
+        Language::Javascript => {
+            out.push_str(&format!("cd '{directory}'\n"));
+            if !own.is_empty() {
+                out.push_str(&format!("{own}\n"));
+            }
+            // A harness that cannot be loaded is known now, and not at each input.
+            out.push_str(&format!("node {NODE_AT} '{}'\n", javascript_harness(spec)));
+            if spec.generate.command.is_empty() {
+                out.push_str(
+                    "if [ -f /work/target/generator/main.mjs ]; then\n  \
+                     node /work/target/generator/main.mjs /work/made/seeds /work/made/cases\nfi\n",
                 );
             }
         }
@@ -496,8 +658,18 @@ fn c_build(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> bool) -> 
     )
 }
 
+/// The file that exports `fuzz`, in the container.
+pub fn javascript_harness(spec: &Spec) -> String {
+    if spec.existing.is_empty() { "/work/target/harness/harness.mjs".into() } else { format!("/work/src/{}", spec.file) }
+}
+
+/// Node with the memory that it can take before the container has none left.
+pub fn node(memory_mb: u64) -> Vec<String> {
+    vec!["node".into(), format!("--max-old-space-size={}", memory_mb * 5 / 8), NODE_AT.into()]
+}
+
 /// How the built target is run, as `arg` lines of a plan.
-pub fn command(spec: &Spec) -> Vec<String> {
+pub fn command(spec: &Spec, memory_mb: u64) -> Vec<String> {
     if !spec.run.is_empty() {
         return spec.run.command.clone();
     }
@@ -505,12 +677,15 @@ pub fn command(spec: &Spec) -> Vec<String> {
         let test = format!("-test.run=^{}$", spec.existing);
         return vec!["/work/bin/target".into(), test, "-test.v".into(), "-test.timeout=0".into()];
     }
+    if spec.language == Language::Javascript {
+        return [node(memory_mb), vec![javascript_harness(spec), "{files}".into()]].concat();
+    }
     vec!["/work/bin/target".into(), "{files}".into()]
 }
 
 /// The beginnings of the files that are the toolchain's or the harness's, in a stack.
 pub fn not_own(spec: &Spec) -> Vec<String> {
-    let mut out: Vec<String> = ["/usr/", "/rustc/", "/work/target/", "/work/cache/go", "(/", "../", "/build/", "/root/", "/lib/", "library/"]
+    let mut out: Vec<String> = ["/usr/", "/rustc/", "/work/target/", "/work/cache/go", "(/", "../", "/build/", "/root/", "/lib/", "library/", "node:", NODE_AT]
         .map(String::from)
         .to_vec();
     let directory = spec.directory.trim_matches('/');

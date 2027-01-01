@@ -1210,6 +1210,9 @@ pub enum FuzzCommand {
         /// Do not analyze where untrusted input goes, which takes longer than the rest.
         #[arg(long, default_value_t = false)]
         no_analysis: bool,
+        /// Slices that `atom reachables` made of this project, instead of an analysis.
+        #[arg(long, value_name = "FILE", conflicts_with = "no_analysis")]
+        slices: Option<PathBuf>,
         /// Path to the chennai-engine binary.
         #[arg(long)]
         engine: Option<String>,
@@ -1220,7 +1223,7 @@ pub enum FuzzCommand {
         json: bool,
     },
     /// Write the harness of a target, with valid files and files with suspected defects. Nothing of the
-    /// project runs.
+    /// project runs without --allow-fuzz.
     ///
     /// With a key for a model, the model reads the code and writes them. Without one a template is used.
     Prepare {
@@ -1245,6 +1248,23 @@ pub enum FuzzCommand {
         /// Show the model its last harness and why it was not built.
         #[arg(long, default_value_t = false, conflicts_with_all = ["template", "program"])]
         repair: bool,
+        /// Build what the model wrote, and have it correct what does not build or refuses its own valid
+        /// files. This runs it, and code of the project, before you read it, in a container without a
+        /// network.
+        #[arg(long, default_value_t = false, conflicts_with_all = ["template", "program"])]
+        allow_fuzz: bool,
+        /// The container image for that, which is pulled when it is not there.
+        #[arg(long, value_name = "IMAGE", requires = "allow_fuzz")]
+        image: Option<String>,
+        /// Neither make an SBOM nor analyze the code first. The model then has only the text of the project.
+        #[arg(long, default_value_t = false)]
+        no_analysis: bool,
+        /// Slices that `atom reachables` made of this project, instead of an analysis.
+        #[arg(long, value_name = "FILE", conflicts_with = "no_analysis")]
+        slices: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
         /// Replace a target that a person wrote or changed.
         #[arg(long, default_value_t = false)]
         replace: bool,

@@ -44,7 +44,7 @@ pub fn end_of(output: &str) -> String {
 /// The beginning, which names the failure, and not its end.
 fn start_of(output: &str) -> String {
     let clean = redact_secrets(&visible(output));
-    let at = ["ERROR: AddressSanitizer", "runtime error:", "panic:", "' panicked at", "fatal error:", "SIGQUIT"]
+    let at = ["ERROR: AddressSanitizer", "runtime error:", "panic:", "' panicked at", "fatal error:", "SIGQUIT", "Uncaught ", "Still running:", "FATAL ERROR:"]
         .iter()
         .filter_map(|m| clean.find(m))
         .min()
@@ -133,9 +133,12 @@ pub fn stack(bench: &Bench, output: &str, ran: &Ran) -> Vec<Place> {
     let signal = ran.exit.strip_prefix("signal ").and_then(|s| s.parse().ok());
     let ended = failure::Ended { exit: ran.exit.parse().ok(), signal };
     let asked = output.find("SIGQUIT: quit").map(|at| format!("panic: stopped\n{}", &output[at..]));
-    let Some(failure) = failure::read(asked.as_deref().unwrap_or(output), ended) else { return Vec::new() };
+    let mut frames = if ran.kind.as_deref() == Some("hang") { failure::node_asked(output) } else { Vec::new() };
+    if frames.is_empty() {
+        frames = failure::read(asked.as_deref().unwrap_or(output), ended).map(|f| f.frames).unwrap_or_default();
+    }
     let not_own = templates::not_own(&bench.target.spec);
-    let own = failure.frames.into_iter().filter(|f| !f.file.is_empty() && !not_own.iter().any(|n| f.file.starts_with(n.as_str())));
+    let own = frames.into_iter().filter(|f| !f.file.is_empty() && !not_own.iter().any(|n| f.file.starts_with(n.as_str())));
     let mut out: Vec<Place> = own
         .map(|f| {
             let (file, package) = name_of(&f.file);
@@ -149,6 +152,15 @@ pub fn stack(bench: &Bench, output: &str, ran: &Ran) -> Vec<Place> {
 
 /// A path in the container as the project names it, and the package when it is of one.
 fn name_of(file: &str) -> (String, Option<String>) {
+    // A package of Node can have others below it, and pnpm and Deno keep the version beside it.
+    if let Some((before, inside)) = file.strip_prefix("/work/src/").and_then(|f| f.rsplit_once("node_modules/")) {
+        let scoped = usize::from(inside.starts_with('@'));
+        let end = inside.match_indices('/').nth(scoped).map_or(inside.len(), |(at, _)| at);
+        let (name, path) = inside.split_at(end);
+        let store = before.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+        let version = store.strip_prefix(&name.replace('/', "+")).and_then(|v| v.split(['_', '(']).next()).filter(|v| v.starts_with('@'));
+        return (path.trim_start_matches('/').into(), Some(visible(&format!("{name}{}", version.unwrap_or_default()))));
+    }
     if let Some(own) = file.strip_prefix("/work/src/") {
         return (own.into(), None);
     }

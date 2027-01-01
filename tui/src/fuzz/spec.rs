@@ -16,6 +16,7 @@ pub enum Language {
     Go,
     Rust,
     C,
+    Javascript,
     /// A program that reads a file, whatever it is written in.
     #[default]
     Program,
@@ -27,12 +28,13 @@ impl Language {
             Language::Go => "go",
             Language::Rust => "rust",
             Language::C => "c",
+            Language::Javascript => "javascript",
             Language::Program => "program",
         }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Language::Go, Language::Rust, Language::C, Language::Program].into_iter().find(|l| l.name() == name)
+        [Language::Go, Language::Rust, Language::C, Language::Javascript, Language::Program].into_iter().find(|l| l.name() == name)
     }
 
     /// The official images that can build it, the best first.
@@ -41,6 +43,7 @@ impl Language {
             Language::Go => &["golang"],
             Language::Rust => &["rust"],
             Language::C => &["gcc", "silkeh/clang", "rust", "golang"],
+            Language::Javascript => &["node"],
             Language::Program => &[],
         }
     }

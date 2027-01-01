@@ -4,7 +4,7 @@
 
 use super::store::{self, Ask};
 use super::targets::{self, Target};
-use super::{NOT_ALLOWED, Run, State, Verdict, words};
+use super::{NOT_ALLOWED, Run, State, Verdict, known, words};
 use crate::agent::markdown::visible;
 use crate::views::one_line;
 use crate::wake::Waker;
@@ -225,7 +225,7 @@ pub enum Todo {
 impl Data {
     /// Read everything, which can take a second. It is for a thread.
     pub fn read(project: &Path) -> Result<Data, String> {
-        let targets = targets::find(project, &targets::known_reach(project), None)?;
+        let targets = targets::find(project, &known::known_reach(project), None)?;
         Ok(Data { project: project.into(), targets, runs: store::runs(project) })
     }
 
@@ -255,7 +255,7 @@ impl Data {
         }
         rows.push(Row::Head("Targets"));
         if self.targets.is_empty() {
-            rows.push(Row::Said("No function that reads input was found in Go, Rust or C. A program can be one: chennai fuzz prepare --help"));
+            rows.push(Row::Said("No function that reads input was found in Go, Rust, C or JavaScript. A program can be one: chennai fuzz prepare --help"));
         }
         rows.extend((0..self.targets.len().min(TARGETS)).map(Row::Target));
         if self.targets.len() > TARGETS {
@@ -472,7 +472,7 @@ pub fn follow(project: &Path, waker: &Waker) -> Following {
             }
             // A new harness changes which targets are ready.
             if now.0 != last.0 {
-                data.targets = targets::find(&project, &targets::known_reach(&project), None).unwrap_or(data.targets);
+                data.targets = targets::find(&project, &known::known_reach(&project), None).unwrap_or(data.targets);
             }
             (data.runs, last) = (runs, now);
             if tx.send(Ok(data.clone())).is_err() {

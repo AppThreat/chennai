@@ -17,6 +17,7 @@ pub mod existing;
 pub mod finding;
 pub mod fix;
 pub mod judge;
+pub mod known;
 pub mod page;
 pub mod prepare;
 pub mod run;
@@ -214,6 +215,8 @@ pub struct Run {
     pub unstable: u64,
     /// What a valid input takes, in kilobytes.
     pub usual_kb: u64,
+    /// What the program takes until it reads an input, in milliseconds.
+    pub start_ms: u64,
     pub cases: Vec<Case>,
     pub results: Vec<Found>,
     /// What a reader has to know about what was not tested.

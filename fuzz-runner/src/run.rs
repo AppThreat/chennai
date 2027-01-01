@@ -50,6 +50,8 @@ struct Plan {
     memory_ratio: u64,
     /// A program that holds more than this is ended.
     most_kb: u64,
+    /// How long the program takes before it reads the first input.
+    start_ms: u64,
     /// What the program holds for a small valid input.
     usual_kb: u64,
     /// Where the files of the toolchain and of the harness are. Their frames tell nothing.
@@ -121,6 +123,7 @@ fn read_plan(path: &str) -> Result<Plan, String> {
             "until" => plan.until = number()?,
             "seconds" => plan.seconds = number()?,
             "input_ms" => plan.input_ms = number()?.max(1),
+            "start_ms" => plan.start_ms = number()?.min(20_000),
             "batch" => plan.batch = (number()? as usize).clamp(1, 512),
             "memory_kb" => plan.memory_kb = number()?,
             "memory_ratio" => plan.memory_ratio = number()?,
@@ -244,6 +247,8 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
         }
     }
     let mut command = Command::new(&args[0]);
+    // For a program that can tell where it is, which has to do so before it is ended.
+    command.env("CHENNAI_INPUT_MS", plan.input_ms.min(limit.as_millis() as u64).to_string());
     command.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(dir) = &plan.directory {
         command.current_dir(dir);
@@ -359,7 +364,14 @@ impl Plan {
             } else if ran.output.contains("AddressSanitizer: ABRT") {
                 frames = failure::read(&ran.output, ran.ended).map(|f| f.frames).unwrap_or_default();
             }
-            return Some(Failure { kind: Kind::Hang, summary: format!("still running after {} ms", self.input_ms), frames });
+            if frames.is_empty() {
+                frames = failure::node_asked(&ran.output);
+            }
+            let mut failure = Failure { kind: Kind::Hang, summary: format!("still running after {} ms", self.input_ms), frames };
+            if failure.in_expression() {
+                failure.summary.push_str(", in a regular expression");
+            }
+            return Some(failure);
         }
         let most = self.memory_kb.max(input.saturating_mul(self.memory_ratio) / 1024);
         let more = ran.peak_kb.saturating_sub(self.usual_kb);
@@ -387,7 +399,7 @@ impl Plan {
     }
 
     fn limit(&self) -> Duration {
-        Duration::from_millis(self.input_ms)
+        Duration::from_millis(self.input_ms + self.start_ms)
     }
 
     /// Put `bytes` where the program finds them, as input `name`.
@@ -521,6 +533,8 @@ fn many(plan: &Plan) -> Result<(), String> {
     let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
     let (mut number, mut done, mut unstable) = (plan.from, 0u64, 0u64);
     let mut batch = plan.batch.min(8);
+    // Where a program is slow to start, each batch has to be worth it.
+    let enough_work = BATCH.max(Duration::from_millis(plan.start_ms * 2));
     let progress = |number: u64, done: u64, unstable: u64, counts: &BTreeMap<&str, u64>| {
         let failing: u64 = counts.values().sum();
         say(&["at", &number.to_string(), &done.to_string(), &failing.to_string(), &unstable.to_string()]);
@@ -543,7 +557,7 @@ fn many(plan: &Plan) -> Result<(), String> {
         let largest = inputs.iter().map(Vec::len).max().unwrap_or(0) as u64;
         // Where one hang is known, waiting as long for each further one would take most of the time.
         let hangs = counts.get(Kind::Hang.name()).copied().unwrap_or(0);
-        let limit = if hangs < SAME as u64 { plan.limit() } else { plan.limit().min(SHORT.max(plan.limit() / 5)) };
+        let limit = if hangs < SAME as u64 { plan.limit() } else { plan.limit().min(SHORT.max(plan.limit() / 5) + Duration::from_millis(plan.start_ms)) };
         // The same holds for filling the memory of the container again and again.
         let filled = counts.get(Kind::Memory.name()).copied().unwrap_or(0) >= SAME as u64;
         let enough = plan.memory_kb.max(largest.saturating_mul(plan.memory_ratio) / 1024) + plan.usual_kb;
@@ -596,9 +610,9 @@ fn many(plan: &Plan) -> Result<(), String> {
         }
         number += tried as u64;
         done += tried as u64;
-        if (failure.is_some() && tried == count) || !stable || took > BATCH * 2 {
+        if (failure.is_some() && tried == count) || !stable || took > enough_work * 2 {
             batch = (batch / 2).max(1);
-        } else if took < BATCH / 2 {
+        } else if took < enough_work {
             batch = (batch * 2).min(plan.batch);
         }
         if said.elapsed() > Duration::from_millis(500) {

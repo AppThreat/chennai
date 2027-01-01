@@ -1,13 +1,13 @@
 //! Which functions of a project are worth fuzzing: those that read bytes, a stream, text or a file.
 //!
-//! This reads the source and nothing else. It finds functions by their signature, in Go, Rust and C,
-//! and the fuzz tests that the project has. The order is a guess, and each target says what it is
+//! This reads the source and nothing else. It finds functions by their signature, in Go, Rust, C and
+//! JavaScript, and the fuzz tests that the project has. The order is a guess, and each target says what it is
 //! based on.
 
 use super::spec::Language;
+use super::known::{self, Reach};
 use super::{existing, store};
 use crate::agent::patch::project_files;
-use crate::agent::seal;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +73,17 @@ static TELLS: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)^(?:\w*_)?(?:parse|decode|read|unmarshal|load|deserialize|unpack|decompress|extract|scan|from_(?:bytes|slice|str|reader)|open|import|lex|tokenize)|(?:parse|decode|unmarshal|deserialize|unpack)(?:[A-Z_]\w*)?$")
 });
 
+/// A call in JavaScript that opens the file that its first argument names.
+static OPENS: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\b(?:\w*[eE]xistsSync|readFile(?:Sync)?|openSync|createReadStream|l?statSync|readdirSync)\(\s*(\w+)\s*[,)]"));
+
+/// An exported function, or one that is defined at the left edge of a CommonJS module.
+static JAVASCRIPT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?m)^(?:(export\s+(?:default\s+)?)?(?:async\s+)?function\s+(\w+)\s*\(|(export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?\(|(?:module\.)?exports\.(\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?\()",
+    )
+});
+
 const MOST_FILE: u64 = 2 << 20;
 
 /// Code that no person gives input to, or that is somebody else's.
@@ -82,9 +93,9 @@ fn is_left_out(file: &str) -> bool {
         matches!(
             *p,
             "vendor" | "third_party" | "node_modules" | "testdata" | "examples" | "example" | "benches" | "tests"
-                | "test" | "mocks" | ".chennai"
+                | "test" | "mocks" | "__tests__" | "__mocks__" | "fixtures" | ".chennai"
         )
-    })
+    }) || [".test.", ".spec.", ".poku.", ".min.", ".d.", ".config."].iter().any(|m| parts.last().is_some_and(|p| p.contains(m)))
 }
 
 /// The functions of a file that read input.
@@ -175,9 +186,69 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
                 add(Language::C, name.as_str(), whole.start(), takes.as_str(), input, body(&text[whole.end()..], "\n}"));
             }
         }
+        "js" | "mjs" | "cjs" | "ts" | "mts" => {
+            for c in JAVASCRIPT.captures_iter(text) {
+                let whole = c.get(0).expect("there is a whole");
+                let Some(name) = c.get(2).or(c.get(4)).or(c.get(5)) else { continue };
+                let exported = c.get(1).is_some() || c.get(3).is_some() || c.get(5).is_some() || {
+                    // `module.exports = { parse, other }`
+                    let list = text.split("module.exports").nth(1).unwrap_or_default();
+                    let list = list.split('}').next().unwrap_or_default();
+                    list.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$').any(|w| w == name.as_str())
+                };
+                let Some(end) = closing(&text[whole.end()..]).filter(|_| exported) else { continue };
+                let takes = &text[whole.end()..whole.end() + end];
+                let code = body(&text[whole.end() + end..], "\n}");
+                let first = super::templates::javascript_parameters(takes).into_iter().next().unwrap_or_default();
+                let first = first.split([':', '=', '?']).next().unwrap_or_default().trim().to_string();
+                // What the function opens is a path, whatever its name says.
+                let opens = OPENS.captures_iter(code).any(|c| c[1] == first);
+                let input = if opens { Some("path") } else { javascript_input(takes) };
+                add(Language::Javascript, name.as_str(), whole.start(), takes, input, code);
+            }
+        }
         _ => {}
     }
     out
+}
+
+/// Where the parenthesis closes that is open at the beginning.
+fn closing(text: &str) -> Option<usize> {
+    let mut depth = 1;
+    for (at, c) in text.char_indices().take(2000) {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// JavaScript has no types, so the name of the first parameter has to say what it is.
+fn javascript_input(takes: &str) -> Option<&'static str> {
+    let first = super::templates::javascript_parameters(takes).into_iter().next()?;
+    let (name, kind) = first.split_once([':', '=']).map_or((first.as_str(), ""), |(n, k)| (n.trim_end_matches('?'), k));
+    let name = name.trim().to_lowercase();
+    let kind = kind.trim();
+    let ends = |words: &[&str]| words.iter().any(|w| name.ends_with(w));
+    if kind.starts_with("Buffer") || kind.starts_with("Uint8Array") || ends(&["buffer", "buf", "bytes"]) {
+        Some("bytes")
+    } else if ends(&["file", "path", "filename", "dir"]) {
+        Some("path")
+    } else if kind.starts_with("string")
+        || ends(&[
+            "data", "content", "contents", "text", "string", "str", "source", "src", "xml", "json", "yaml", "toml", "html", "line", "lines",
+            "raw", "input", "body", "url", "uri", "header", "query", "spec", "code", "output", "version", "range", "manifest", "value",
+        ])
+    {
+        Some("string")
+    } else {
+        None
+    }
 }
 
 fn body<'a>(from: &'a str, end: &str) -> &'a str {
@@ -236,7 +307,7 @@ fn c_input(takes: &str) -> Option<&'static str> {
         return Some("stream");
     }
     let path = |p: &&str| p.contains("char") && p.contains('*') && ["path", "file", "filename", "fname"].iter().any(|n| p.ends_with(n));
-    if parts.iter().any(|p| path(&p)) {
+    if parts.iter().any(|p| path(p)) {
         return Some("path");
     }
     (parts.len() == 1 && parts[0].contains("char") && parts[0].contains('*')).then_some("string")
@@ -272,6 +343,20 @@ fn risks(language: Language, body: &str) -> Vec<&'static str> {
                 out.push("ends with a panic when something is missing");
             }
         }
+        Language::Javascript => {
+            if has(&[".match(", ".matchAll(", ".replace(/", ".split(/", ".test(", ".exec(", "RegExp("]) {
+                out.push("matches regular expressions");
+            }
+            if has(&["spawn", "execSync(", "execFile", "exec("]) {
+                out.push("starts programs");
+            }
+            if has(&["writeFile", "mkdir", "createWriteStream", "readFile", "join(", "resolve("]) {
+                out.push("works with files");
+            }
+            if has(&["] = ", "]["]) {
+                out.push("sets properties by name");
+            }
+        }
         _ => {
             if has(&["memcpy(", "memmove(", "strcpy(", "strcat(", "sprintf("]) {
                 out.push("copies memory");
@@ -302,15 +387,12 @@ fn name_for(target: &Target, taken: &BTreeSet<String>) -> String {
     free.unwrap_or_else(|| (2..).map(|n| format!("t{n}-{stem}-{short}")).find(|n| !taken.contains(n)).unwrap_or_default())
 }
 
-/// What is known about where untrusted input goes: the file and the function, and what brings it there.
-pub type Reach = BTreeMap<(String, String), String>;
-
 /// The targets of a project, the best first. With `only`, those in these files.
 pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> Result<Vec<Target>, String> {
     let mut all: Vec<Target> = Vec::new();
     for file in project_files(project)? {
         let ending = file.rsplit('.').next().unwrap_or_default();
-        let known = ["go", "rs", "c", "cc", "cpp", "cxx", "java", "kt", "py", "js", "ts", "mjs", "cjs"].contains(&ending);
+        let known = ["go", "rs", "c", "cc", "cpp", "cxx", "java", "kt", "py", "js", "ts", "mjs", "cjs", "mts", "cts"].contains(&ending);
         if !known || only.is_some_and(|o| !o.contains(&file)) || crate::agent::change::is_output(&file) {
             continue;
         }
@@ -318,15 +400,22 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
         let Ok(text) = String::from_utf8(bytes) else { continue };
         let source = Source { file: &file, text: &text };
         if !file.starts_with(".chennai/") {
-            all.extend(existing::find(&source));
+            // What lies in the folders of test data or of others is their test and not one of the project.
+            let of_others = file.split('/').any(|p| matches!(p, "testdata" | "vendor" | "third_party" | "node_modules"));
+            all.extend(existing::find(&source).into_iter().filter(|_| !of_others));
         }
         all.extend(functions(&source));
     }
     for target in &mut all {
-        let bare = target.function.rsplit(['.', ':']).next().unwrap_or_default();
-        if let Some(how) = reach.get(&(target.file.clone(), bare.to_string())) {
+        if let Some(known) = known::of(reach, &target.file, &target.function) {
             target.score += 6;
-            target.untrusted = Some(how.clone());
+            target.untrusted = Some(known.how.clone());
+            let kinds: BTreeSet<&str> = known.calls.iter().map(|c| c.kind.as_str()).filter(|k| !k.is_empty()).collect();
+            if !kinds.is_empty() {
+                // What the input can do there is worth more than one more place in a parser.
+                target.score += 2 * kinds.len().min(3) as u32;
+                target.why.push(format!("the input gets to {}", kinds.into_iter().take(5).collect::<Vec<_>>().join(", ")));
+            }
         }
     }
     all.sort_by(|a, b| (b.score, &a.file, a.line).cmp(&(a.score, &b.file, b.line)));
@@ -374,35 +463,6 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
     Ok(out)
 }
 
-/// Where untrusted input gets to, by the analysis that `chennai surface` makes.
-pub fn reach(project: &Path, engine: Option<&str>) -> Result<Reach, String> {
-    let options = crate::scan::run::Options { path: project.to_path_buf(), engine: engine.map(String::from), ..Default::default() };
-    let surface = crate::scan::run::surface(&options)?;
-    let bare = |name: &str| name.split('(').next().unwrap_or(name).rsplit(['.', ':']).next().unwrap_or(name).to_string();
-    let mut out = Reach::new();
-    for hub in &surface.hubs {
-        out.insert((hub.file.clone(), bare(&hub.function)), format!("paths from {} places where input enters go through it", hub.entries));
-    }
-    for entry in &surface.entries {
-        out.insert((entry.file.clone(), bare(&entry.function)), "untrusted input enters here".into());
-    }
-    let listed: Vec<(&str, &str, &str)> = out.iter().map(|((file, function), how)| (file.as_str(), function.as_str(), how.as_str())).collect();
-    // For the interfaces, which do not analyze only to list targets. Without it they say that it is not known.
-    if let Ok(text) = serde_json::to_string(&listed)
-        && store::make(&store::folder(project)).is_ok()
-    {
-        seal::write(&store::folder(project).join(store::REACH), &text).ok();
-    }
-    Ok(out)
-}
-
-/// What [`reach`] found when it was last asked.
-pub fn known_reach(project: &Path) -> Reach {
-    let text = seal::read(&store::folder(project).join(store::REACH)).unwrap_or_default();
-    let listed: Vec<(String, String, String)> = serde_json::from_str(&text).unwrap_or_default();
-    listed.into_iter().map(|(file, function, how)| ((file, function), how)).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +486,14 @@ mod tests {
         let c = "int parse_header(const uint8_t *data, size_t size)\n{\n  memcpy(a, data, size);\n}\nstatic int x(const char *d, int n) {\n}\n\
                  int main(int argc, char **argv) {\n}\nvoid load(const char *path) {\n}\n";
         assert_eq!(of("a.c", c), [pair("parse_header", "bytes"), pair("load", "path")]);
+        let js = "export function parseLock(lockData, options = {}) {\n}\nexport const readPlist = async (plistFile) => {\n};\n\
+                  function decode(buf) {\n}\nfunction parseOwn(text) {\n}\nexport function parseTree(node) {\n}\nmodule.exports = { decode };\n\
+                  exports.parseIt = function (text) {\n};\n";
+        assert_eq!(
+            of("lib/a.js", js),
+            [pair("parseLock", "string"), pair("readPlist", "path"), pair("decode", "bytes"), pair("parseIt", "string")]
+        );
+        assert!(of("lib/a.test.js", js).is_empty());
     }
 
     #[test]
@@ -438,6 +506,7 @@ mod tests {
         assert_eq!(all, [("FuzzParse", "bytes", Some(2), "p"), ("FuzzTwo", "other", Some(6), "p")]);
         let found = find("fuzz/fuzz_targets/parse.rs", "fuzz_target!(|data: &[u8]| {});");
         assert_eq!((found[0].existing.as_str(), found[0].directory.as_str()), ("parse", "fuzz"));
+        assert_eq!(find("fuzz/a.js", "module.exports.fuzz = function (data) {")[0].language, Language::Javascript);
         assert!(find("a.py", "atheris.Setup(sys.argv, t)")[0].cannot.is_some());
         assert_eq!(find("f.c", "int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {")[0].existing, "f");
     }

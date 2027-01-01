@@ -5,7 +5,7 @@
 //! its own, so that the model goes on meanwhile and a run shows in every other interface.
 
 use super::store::{self, Ask, Writer};
-use super::{NOT_ALLOWED, Run, prepare, spec, targets, words};
+use super::{NOT_ALLOWED, Run, known, prepare, spec, targets, words};
 use crate::agent::finding::FindingSet;
 use crate::agent::markdown::visible;
 use crate::shared::run::{Errors, Launch, Running};
@@ -108,9 +108,9 @@ pub fn call(project: &Path, allowed: bool, name: &str, input: &Value, findings: 
                 Some(rev) => Some(crate::agent::change::Change::since(project, rev)?.info.files.into_iter().collect()),
                 None => None,
             };
-            let found = targets::find(project, &targets::known_reach(project), only.as_ref())?;
+            let found = targets::find(project, &known::known_reach(project), only.as_ref())?;
             if found.is_empty() {
-                return Ok("No function that reads input was found in Go, Rust or C. A program that reads a file can be a target too.".into());
+                return Ok("No function that reads input was found in Go, Rust, C or JavaScript. A program that reads a file can be a target too.".into());
             }
             let most = number("limit").map_or(20, |l| (l as usize).clamp(1, MOST_LISTED));
             let mut out: Vec<String> = found.iter().take(most).map(words::target).collect();
@@ -176,13 +176,20 @@ fn results(project: &Path, run: Option<&str>, result: Option<&str>, wait: u64, f
 
 fn write(project: &Path, input: &Value) -> Result<String, String> {
     let asked = input["name"].as_str().unwrap_or_default().trim();
-    if input.get("files").is_none() {
-        return Ok(prepare::guide());
-    }
-    let found = targets::find(project, &Default::default(), None)?;
+    let reach = known::known_reach(project);
+    let found = targets::find(project, &reach, None)?;
     let known = found.iter().find(|t| t.name == asked);
+    if input.get("files").is_none() {
+        let said = known.map_or(String::new(), |k| known::said(&reach, &k.file, &k.function));
+        let said = if said.is_empty() {
+            "Nothing is known yet of where untrusted input goes here. `chennai fuzz targets` analyzes it; until then ask the tools for atom and the SBOM.".into()
+        } else {
+            visible(&said)
+        };
+        return Ok(format!("{}\n\n## What the analysis says of {}\n\n{said}", prepare::guide(), visible(asked)));
+    }
     let name = if spec::is_name(asked) { asked.to_string() } else { prepare::name_of(asked) };
-    let (spec, files) = prepare::from_call(input, &name, known)?;
+    let (spec, files) = prepare::from_call(project, input, &name, known)?;
     let prepared = prepare::save(project, &spec, &files, Writer::Model, false)?;
     Ok(format!("{} is written to {}: {}. Nothing was run.", prepared.name, prepared.folder.display(), prepared.files.join(", ")))
 }

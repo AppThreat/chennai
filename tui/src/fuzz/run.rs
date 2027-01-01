@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const MOST_INPUT: u64 = 16 << 20;
@@ -64,6 +64,8 @@ pub struct Bench {
     /// The valid files and the files to start from, as the container names them.
     pub seeds: Vec<Input>,
     pub cases: Vec<Input>,
+    /// How long the program takes to start, once that is known.
+    pub start_ms: AtomicU64,
 }
 
 /// A file that the program is given.
@@ -106,12 +108,13 @@ fn image_for(runtime: &Runtime, spec: &Spec, named: Option<&str>) -> Result<Stri
     let of = |name: &&str| {
         let named = |i: &&String| i.trim_start_matches("docker.io/library/").split(':').next() == Some(*name);
         // The last one in the order of names has the newest version as a rule.
-        there.iter().filter(named).next_back().cloned()
+        there.iter().rfind(named).cloned()
     };
     let example = match spec.language {
         Language::Go => "golang:1.27",
         Language::Rust => "rust:1",
         Language::C => "gcc:15",
+        Language::Javascript => "node:26",
         Language::Program => "debian:stable",
     };
     spec.language.images().iter().find_map(of).ok_or_else(|| {
@@ -142,6 +145,9 @@ fn text_at(path: &Path) -> String {
     store::read_back(path, 16 << 20).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
+/// What a build may take where a run gets less.
+const BUILD_MEMORY_MB: u64 = 6144;
+
 /// Copy the source and build the target. A build of the same source is used again.
 pub fn build(
     project: &Path,
@@ -157,7 +163,7 @@ pub fn build(
     let image = image_for(&runtime, &spec, options.image.as_deref())?;
     let limits = spec.lower(options.limits);
     let state = target.state.clone();
-    let work = state.join(store::BUILD);
+    let work = store::build_folder(project, &target);
     store::make(&work)?;
     if !mountable(&work) {
         return Err("the path of the project has a comma or a quote, which a mount cannot express".into());
@@ -183,6 +189,8 @@ pub fn build(
 
     let mut all = Sha256::new();
     all.update(format!("{image}\0{}\0", target.digest));
+    // What chennai itself puts beside the harness is a part of the build.
+    all.update(format!("{}\0{}\0", env!("CARGO_PKG_VERSION"), templates::NODE));
     all.update(options.script.as_deref().unwrap_or_default());
     for name in &sources {
         all.update(format!("{name}\0"));
@@ -216,6 +224,12 @@ pub fn build(
                 write(&packages.join("Cargo.lock"), &lock)?;
                 deps::rust(&lock, &packages)?
             }
+            Language::Javascript => {
+                write(&work.join("driver.mjs"), templates::NODE)?;
+                // A build and a test need what the project is made with, and a run does not.
+                let all = options.script.is_some() || !spec.build.command.is_empty();
+                deps::node(project, &spec.directory, &source, all)?
+            }
             _ => deps::Copied::default(),
         };
         let has_main = |file: &str| {
@@ -225,12 +239,18 @@ pub fn build(
                 !l.starts_with("//") && !l.ends_with(';') && (l.contains(" main(") || l.contains(" main (") || l.starts_with("main("))
             })
         };
+        if spec.language == Language::Javascript && !copied.missing.is_empty() {
+            let some: Vec<&str> = copied.missing.iter().take(5).map(String::as_str).collect();
+            notes.push(format!("{} packages were left out of the container: {}", copied.missing.len(), some.join(", ")));
+        }
         let script = options.script.clone().unwrap_or_else(|| templates::build_script(&spec, &sources, has_main));
         write(&work.join("build.sh"), script)?;
         tell(&format!("building {} in {image}", spec.name));
         let out = state.join("build.out");
         store::make(&out)?;
-        let c = Container { runtime: &runtime, image: &image, work: &work, out: &out, helper: &helper, limits, env: Vec::new() };
+        // A compiler needs more than the program that it makes.
+        let for_build = Limits { memory_mb: limits.memory_mb.max(BUILD_MEMORY_MB), ..limits };
+        let c = Container { runtime: &runtime, image: &image, work: &work, out: &out, helper: &helper, limits: for_build, env: Vec::new() };
         let script = Purpose::Build { script: "/work/build.sh".into() };
         let (ended, output) = c.run(&script, Duration::from_secs(limits.build_seconds), cancel, |_| {})?;
         remove(&out)?;
@@ -245,14 +265,18 @@ pub fn build(
                 let code = code.map_or("a signal".into(), |c| format!("status {c}"));
                 let mut why = format!("the harness was not built ({code}):\n{}", last_lines(&output, 25));
                 // The system ends a process that way when the container has no memory left.
-                if output.contains("Killed") || output.contains("signal: killed") || code == "status 137" {
-                    why.push_str(&format!("\nIt may have needed more memory than the {} MB that --memory gives.", limits.memory_mb));
+                if output.contains("Killed") || output.contains("SIGKILL") || output.contains("signal: killed") || code == "status 137" {
+                    why.push_str(&format!("\nIt may have needed more memory than the {} MB that it had. --memory gives more.", for_build.memory_mb));
                 }
                 if !copied.missing.is_empty() {
-                    let fetch = if spec.language == Language::Go { "go mod download" } else { "cargo fetch" };
+                    let fetch = match spec.language {
+                        Language::Go => "go mod download",
+                        Language::Javascript => "npm install",
+                        _ => "cargo fetch",
+                    };
                     let some: Vec<&str> = copied.missing.iter().take(5).map(String::as_str).collect();
                     why.push_str(&format!(
-                        "\n{} packages of the lock file are not on this computer, such as {}. The container has no network: \
+                        "\n{} packages that the project names are not on this computer, such as {}. The container has no network: \
                          `{fetch}` gets them, and then the build can use them.",
                         copied.missing.len(),
                         some.join(", ")
@@ -290,6 +314,7 @@ pub fn build(
         notes,
         seeds,
         cases,
+        start_ms: AtomicU64::new(0),
     })
 }
 
@@ -372,14 +397,19 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
     seeds.truncate(MOST_SEEDS);
     let mut cases = read(&work.join("made/cases"), false)?;
     cases.extend(read(&work.join("target/cases"), false)?);
+    // A name without its ending is enough where only one file can be meant.
+    let meant = |said: &str, name: &str| said == name || name.strip_prefix(said).is_some_and(|rest| rest.starts_with('.'));
+    let names: Vec<String> = cases.iter().map(|c| c.name.clone()).collect();
     for case in &mut cases {
-        if let Some(said) = spec.cases.iter().find(|c| c.file == case.name) {
+        let is = |c: &&super::spec::Case| c.file == case.name || (meant(&c.file, &case.name) && names.iter().filter(|n| meant(&c.file, n)).count() == 1);
+        if let Some(said) = spec.cases.iter().find(is) {
             (case.about, case.control) = (said.about.clone(), said.control);
         }
     }
-    let missing: Vec<&str> = spec.cases.iter().map(|c| c.file.as_str()).filter(|f| !cases.iter().any(|c| c.name == *f)).collect();
+    let missing: Vec<&str> = spec.cases.iter().map(|c| c.file.as_str()).filter(|f| !names.iter().any(|n| meant(f, n))).collect();
     if !missing.is_empty() {
-        return Err(format!("target.toml names cases that are not there: {}", missing.join(", ")));
+        let there: Vec<&str> = names.iter().take(40).map(String::as_str).collect();
+        return Err(format!("target.toml names cases that are not there: {}. The generator wrote: {}", missing.join(", "), there.join(", ")));
     }
     for (number, file) in more.iter().enumerate() {
         let name = file.file_name().map_or_else(|| "input".into(), |n| n.to_string_lossy().into_owned());
@@ -409,11 +439,13 @@ impl Bench {
     pub fn plan(&self, mode: &str) -> Plan {
         let spec = &self.target.spec;
         let mut plan = Plan::new(mode);
-        plan.all("arg", templates::command(spec)).all("other", &spec.compare.command);
+        let command = templates::command(spec, self.limits.memory_mb);
+        plan.all("arg", &command).all("other", &spec.compare.command);
         plan.set("out", "/out").set("input_ms", self.limits.input_ms).set("memory_kb", MEMORY_KB).set("memory_ratio", MEMORY_RATIO);
         plan.set("most_kb", self.limits.memory_mb * 1024 * 3 / 4);
         plan.set("inputs", "/tmp/inputs").all("not_own", templates::not_own(spec));
-        let batches = templates::command(spec).iter().any(|a| a == "{files}");
+        plan.set("start_ms", self.start_ms.load(Ordering::Relaxed));
+        let batches = command.iter().any(|a| a == "{files}");
         if spec.language == Language::Go && !spec.existing.is_empty() {
             let kind = match spec.input.as_str() {
                 "bytes" => "[]byte",
@@ -645,6 +677,7 @@ fn steps(
     }
     run.results.retain(|r| r.verdict != Verdict::Candidate);
     let begun = !run.cases.is_empty();
+    bench.start_ms.store(run.start_ms, Ordering::Relaxed);
 
     if !begun {
         run.state = State::Checking;
@@ -697,6 +730,33 @@ fn steps(
     Ok(())
 }
 
+/// Build a target and read its files once, for the one who wrote it. Returns what is wrong, if anything
+/// is, and `Err` when that could not be found out.
+pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &AtomicBool, tell: &mut dyn FnMut(&str)) -> Result<Option<String>, Refused> {
+    let (log, state) = (target.state.join("build.log"), target.state.clone());
+    let _ = std::fs::remove_file(&log);
+    let mut run = begin(&target, options);
+    let bench = match build(project, target, options, cancel, tell) {
+        Ok(bench) => bench,
+        Err(why) if cancel.load(Ordering::Relaxed) => return Err(why),
+        // Without a log nothing was built, and another harness does not help.
+        Err(why) => return if log.is_file() { Ok(Some(format!("{why}\n\n{}", text_at(&log)))) } else { Err(why) },
+    };
+    tell("reading its files");
+    let folder = state.join("try");
+    let checked = check(&bench, &mut run, &folder, cancel);
+    let _ = remove(&folder);
+    checked?;
+    let mut wrong: Vec<String> = Vec::new();
+    for case in run.cases.iter().filter(|c| c.control) {
+        wrong.extend(case.failed.as_ref().map(|why| format!("The valid file {} fails: {why}", case.name)));
+    }
+    wrong.extend(run.notes.iter().filter(|n| n.contains(REFUSED)).cloned());
+    Ok((!wrong.is_empty()).then(|| wrong.join("\n")))
+}
+
+const REFUSED: &str = "said to be valid and the reader refuses";
+
 /// The valid files and the cases, each once.
 fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Result<Vec<Candidate>, String> {
     let all: Vec<&Input> = bench.seeds.iter().chain(&bench.cases).collect();
@@ -718,17 +778,31 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
     }
     fail_of(&step)?;
     let mut candidates = Vec::new();
+    // A harness that says `ok` for one file says by its silence that it did not read another.
+    let (mut read, mut refused) = (0, Vec::new());
     for (number, input) in all.iter().enumerate() {
         let Some(ran) = ended.get(&(number as u64)) else {
             return Err(format!("{} was not tried: {}", input.name, last_lines(&step.output, 5)));
         };
-        let missing = lost(input.records.as_ref(), &text_at(&out.join(format!("{}.stdout", ran.kept))));
+        let said = text_at(&out.join(format!("{}.stdout", ran.kept)));
+        let missing = lost(input.records.as_ref(), &said);
+        if input.control && said.lines().any(|l| l.trim() == "ok") {
+            read += 1;
+        } else if input.control && ran.kind.is_none() && ran.exit == "0" {
+            let output = text_at(&out.join(format!("{}.output", ran.kept)));
+            let why = output.lines().find_map(|l| l.strip_prefix("refused: ")).map(|w| format!(" ({w})"));
+            refused.push(format!("{}{}", input.name, why.unwrap_or_default()));
+        }
         let failed = match (&ran.kind, missing.is_empty()) {
             (Some(_), _) => Some(ran.summary.clone()),
             (None, false) => Some(format!("{} records are missing, such as {}", missing.len(), missing[0])),
             _ if input.control && ran.exit != "0" => Some(format!("the harness ended with status {}", ran.exit)),
             _ => None,
         };
+        // The quickest valid file takes little more than the start of the program.
+        if input.control || ran.kind.is_none() {
+            run.start_ms = if number == 0 { ran.milliseconds } else { run.start_ms.min(ran.milliseconds) };
+        }
         if input.control {
             run.usual_kb = run.usual_kb.max(ran.kilobytes);
         }
@@ -751,6 +825,11 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
             failed: failed.map(|f| crate::agent::markdown::visible(&f)),
         });
     }
+    if (read > 0 || refused.iter().any(|r| r.contains(" ("))) && !refused.is_empty() {
+        let some = crate::agent::markdown::visible(&refused.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
+        run.notes.push(format!("{} files are {REFUSED} them: {some}", refused.len()));
+    }
+    bench.start_ms.store(run.start_ms, Ordering::Relaxed);
     run.executions += all.len() as u64;
     if !bench.seeds.iter().any(|s| s.control) {
         run.notes.push("no file is known to be valid, so most inputs may be refused early. Add valid files to seeds/ of the target".into());
@@ -786,7 +865,7 @@ fn mutate(
         run.notes.push("the fuzz test takes more than one value, so only its own fuzzer was used".into());
         return Ok(());
     }
-    let has_native = !options.no_native && bench.work.join("bin/native").is_file();
+    let has_native = !options.no_native && has_native(bench);
     let part = if has_native { (run.budget as f64 * (1.0 - NATIVE_PART)) as u64 } else { run.budget };
     let left = part.saturating_sub(run.seconds);
     if left == 0 {
@@ -854,6 +933,11 @@ fn mutate(
     Ok(())
 }
 
+/// Whether there is a fuzzer that sees which code an input reaches.
+fn has_native(bench: &Bench) -> bool {
+    bench.target.spec.language == Language::Javascript || bench.work.join("bin/native").is_file()
+}
+
 /// The fuzzer that the image or the project has, which chooses inputs by the code that they reach.
 fn native(
     bench: &Bench,
@@ -864,13 +948,13 @@ fn native(
     tell: Tell<'_>,
 ) -> Result<(), String> {
     let spec = &bench.target.spec;
-    if !bench.work.join("bin/native").is_file() {
+    if !has_native(bench) {
         return Ok(());
     }
-    let go = spec.language == Language::Go;
+    let (go, node) = (spec.language == Language::Go, spec.language == Language::Javascript);
     let left = run.budget.saturating_sub(run.seconds).max(1);
     run.state = State::Running;
-    let name = if go { "go test -fuzz" } else { "libFuzzer" };
+    let name = if go { "go test -fuzz" } else if node { "the coverage of Node" } else { "libFuzzer" };
     store::write_run(&bench.project, run)?;
     tell(run, &format!("{name} looks for inputs that reach new code"));
     let out = bench.out("native")?;
@@ -892,6 +976,19 @@ fn native(
              if [ ! -e \"/out/corpus/$n\" ]; then mv \"$f\" /out/failed/; fi\n  done\ndone\n",
             spec.directory
         )
+    } else if node {
+        // It ends when an input hangs or takes all memory, and that input is then the one in /tmp.
+        let driver = templates::node(bench.limits.memory_mb).join(" ");
+        format!(
+            "end=$(($(date +%s) + {left}))\nround=0\nexport CHENNAI_INPUT_MS={} CHENNAI_ENDING='{ending}'\n\
+             while [ $round -lt 60 ] && [ $(date +%s) -lt $end ]; do\n  round=$((round+1))\n  rm -f '/tmp/input{ending}'\n  \
+             {driver} '{}' --search /out/corpus /out/failed $((end - $(date +%s))) $(({} + round)) 2>&1 && break\n  \
+             if [ -f '/tmp/input{ending}' ]; then cp '/tmp/input{ending}' \"/out/failed/h$round\"; fi\ndone\n",
+            bench.limits.input_ms,
+            templates::javascript_harness(spec),
+            run.seed & 0x7fff_ffff,
+            ending = spec.run.ending,
+        )
     } else {
         format!(
             "mkdir -p /tmp/found\n/work/bin/native -fork=1 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -seed={} \
@@ -903,13 +1000,19 @@ fn native(
     };
     write(&out.join("native.sh"), script)?;
     let mut did = Native { name: name.into(), ..Native::default() };
+    // Each process counts from zero, and there is more than one where it ended early.
+    let (mut counted, mut last) = (0, 0);
     let (start, spent, before) = (Instant::now(), run.seconds, run.native.clone().unwrap_or_default());
     let mut wrote = Instant::now();
     let (run_now, project) = (&mut *run, bench.project.as_path());
     let purpose = Purpose::Native { script: "/out/native.sh".into() };
     let (ended, output) = bench.container(&out).run(&purpose, Duration::from_secs(left + 60), cancel, |line| {
         if let Some((executions, coverage)) = native_line(line, go) {
-            did.executions = did.executions.max(executions);
+            if executions < last {
+                counted += last;
+            }
+            last = executions;
+            did.executions = did.executions.max(counted + executions);
             did.coverage = coverage.or(did.coverage.take());
         }
         if wrote.elapsed() > Duration::from_millis(1500) {

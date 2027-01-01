@@ -52,7 +52,15 @@ pub fn effect(found: &Found) -> &'static str {
             "Memory is written or used where it must not be. What an attacker can make of that was not tested."
         }
         "sanitizer" if found.cwe == "CWE-125" => "Memory is read outside of its bounds, which can end the program or show what is there.",
-        "sanitizer" | "crash" | "panic" | "check" => "The program ends, or the thread that reads the input does.",
+        "check" => match found.cwe.as_str() {
+            "CWE-1321" => "Every object of the program gets what the input names, which can switch off checks or change what other code does.",
+            "CWE-78" => "Whoever writes the input chooses what is run.",
+            "CWE-88" => "Whoever writes the input changes what a program does that is started.",
+            "CWE-22" => "Whoever writes the input gets at files that are not meant.",
+            "CWE-918" => "Whoever writes the input chooses who is asked over the network.",
+            _ => "Something that the harness expects to hold does not.",
+        },
+        "sanitizer" | "crash" | "panic" => "The program ends, or the thread that reads the input does.",
         "hang" => "The program keeps a processor busy and does not come back.",
         "memory" => "A small input takes so much memory that the program, or others beside it, can be ended.",
         "lost_result" => "Whoever relies on the result does not learn that it is incomplete.",
@@ -64,6 +72,7 @@ pub fn effect(found: &Found) -> &'static str {
 pub fn severity(found: &Found, untrusted: bool) -> Severity {
     match found.kind.as_str() {
         _ if found.corrupts_memory() && untrusted => Severity::High,
+        "check" if matches!(found.cwe.as_str(), "CWE-1321" | "CWE-78" | "CWE-88" | "CWE-22" | "CWE-918") => Severity::Medium,
         "lost_result" | "difference" | "check" => Severity::Low,
         _ => Severity::Medium,
     }
@@ -205,7 +214,7 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
     line(&format!("  {} {}", found.cwe, effect(found)));
     let (again, times) = found.repeated;
     line(&format!("  {again} of {times} new processes failed in this way, after {} ms with {} MB.", found.milliseconds, found.memory_kb / 1024));
-    line(&format!("  From {}.", found.origin));
+    line(&format!("  From {}.", found.origin.trim_end_matches('.')));
     let folder = store::run_folder(project, &run.target, &run.id);
     let input = folder.join(found.best());
     let size = match found.minimized_bytes {

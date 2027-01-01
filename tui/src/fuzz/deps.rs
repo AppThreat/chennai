@@ -4,7 +4,7 @@
 //! elsewhere. Only the packages that the lock file of the project names are copied.
 
 use crate::shared::environment::var_os;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What was copied, and what was not there.
@@ -135,6 +135,127 @@ mkdir -p /work/.cargo
 printf '[source.crates-io]\nreplace-with = "copied"\n[source.copied]\ndirectory = "/work/crates"\n' > /work/.cargo/config.toml
 "#;
 
+/// The most that the packages of Node may take together, and one of them alone. Larger ones hold
+/// programs for a system, which a reader of input does not need.
+const MOST_NODE: u64 = 400 << 20;
+const MOST_PACKAGE: u64 = 60 << 20;
+
+/// Copy the installed packages that the `package.json` in `directory` names, and what those need, to
+/// the same place in the copy of the project at `to`. `all` also takes those for development.
+///
+/// npm, pnpm and Deno lay `node_modules` out in different ways, with links. The layout is kept, and no
+/// link that leaves the project is followed.
+pub fn node(project: &Path, directory: &str, to: &Path, all: bool) -> Result<Copied, String> {
+    let root = project.canonicalize().map_err(|e| format!("{}: {e}", project.display()))?;
+    let mut out = Copied::default();
+    let mut open = vec![(root.join(directory), true)];
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut total = 0;
+    while let Some((package, is_first)) = open.pop() {
+        let Some(manifest) = manifest(&package) else { continue };
+        let names = |key: &str| manifest[key].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let optional: BTreeSet<String> = names("optionalDependencies").into_iter().chain(names("peerDependencies")).collect();
+        let mut wanted: BTreeSet<String> = names("dependencies").into_iter().collect();
+        wanted.extend(optional.iter().cloned());
+        if is_first && all {
+            wanted.extend(names("devDependencies"));
+        }
+        for name in wanted.into_iter().filter(|n| plain(n.trim_start_matches('@')) && n.matches('/').count() <= 1) {
+            let above = package.ancestors().take_while(|a| a.starts_with(&root)).filter(|a| !a.ends_with("node_modules"));
+            let place = above.map(|a| a.join("node_modules").join(&name)).find(|p| p.symlink_metadata().is_ok());
+            let found = place.as_ref().and_then(|p| p.canonicalize().ok()).filter(|p| p.starts_with(&root) && p.is_dir());
+            let (Some(place), Some(found)) = (place, found) else {
+                if !optional.contains(&name) {
+                    out.missing.push(name);
+                }
+                continue;
+            };
+            let inside = |path: &Path| path.strip_prefix(&root).map(|p| to.join(p)).map_err(|e| e.to_string());
+            if seen.contains(&found) {
+                link(&place, &found, &inside(&place)?)?;
+                continue;
+            }
+            let here = self::manifest(&found).unwrap_or_default();
+            let size = if found.components().any(|c| c.as_os_str() == "node_modules") { size_of(&found) } else { 0 };
+            if !for_linux(&here) || size > MOST_PACKAGE || total + size > MOST_NODE {
+                out.missing.push(name);
+                continue;
+            }
+            seen.insert(found.clone());
+            total += size;
+            // A package of the project itself came with its source.
+            if size > 0 {
+                copy_package(&found, &inside(&found)?)?;
+            }
+            link(&place, &found, &inside(&place)?)?;
+            out.packages += 1;
+            open.push((found, false));
+        }
+    }
+    out.missing.sort();
+    out.missing.dedup();
+    Ok(out)
+}
+
+fn manifest(package: &Path) -> Option<serde_json::Value> {
+    let bytes = super::store::read_back(&package.join("package.json"), 4 << 20).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Whether a package says that it is for another system only.
+fn for_linux(manifest: &serde_json::Value) -> bool {
+    let Some(list) = manifest["os"].as_array().filter(|l| !l.is_empty()) else { return true };
+    let has = |name: &str| list.iter().any(|v| v.as_str() == Some(name));
+    has("linux") || (!has("!linux") && list.iter().all(|v| v.as_str().is_some_and(|s| s.starts_with('!'))))
+}
+
+/// The files of a package without those of the packages below it, and without links.
+fn package_files(package: &Path) -> Vec<(PathBuf, u64)> {
+    let (mut out, mut open) = (Vec::new(), vec![package.to_path_buf()]);
+    while let Some(folder) = open.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(metadata) = entry.metadata() else { continue };
+            if metadata.is_dir() && entry.file_name() != "node_modules" {
+                open.push(entry.path());
+            } else if metadata.is_file() {
+                out.push((entry.path(), metadata.len()));
+            }
+        }
+    }
+    out
+}
+
+fn size_of(package: &Path) -> u64 {
+    package_files(package).iter().map(|(_, size)| size).sum::<u64>().max(1)
+}
+
+fn copy_package(from: &Path, to: &Path) -> Result<(), String> {
+    for (file, _) in package_files(from) {
+        let path = to.join(file.strip_prefix(from).unwrap_or(&file));
+        std::fs::create_dir_all(path.parent().unwrap_or(to)).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::copy(&file, &path).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// Make the link that `place` is, when it is one, at `to` in the copy.
+fn link(place: &Path, found: &Path, to: &Path) -> Result<(), String> {
+    let parent = place.parent().and_then(|p| p.canonicalize().ok());
+    let (Some(parent), Some(name)) = (parent, place.file_name()) else { return Ok(()) };
+    if parent.join(name) == *found || to.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    let shared = parent.components().zip(found.components()).take_while(|(a, b)| a == b).count();
+    let up = parent.components().skip(shared).map(|_| "..");
+    let target: PathBuf = up.map(PathBuf::from).chain(found.components().skip(shared).map(|c| PathBuf::from(c.as_os_str()))).collect();
+    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| format!("{}: {e}", to.display()))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, to).map_err(|e| format!("{}: {e}", to.display()))?;
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&target, to).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +291,36 @@ mod tests {
         let copied = rust_from(Some(home.path()), &lock, to.path()).unwrap();
         assert_eq!(copied, Copied { packages: 1, missing: vec!["b 2.0.0".into()] });
         assert_eq!(std::fs::read_to_string(to.path().join("sums")).unwrap(), format!("a-1.0.0 {sum}\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_packages_keep_their_layout_and_links_stay_inside() {
+        use std::os::unix::fs::symlink;
+        let (dir, other, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let put = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("package.json", r#"{"dependencies":{"a":"1","@s/b":"1","far":"1","gone":"1"},"devDependencies":{"tool":"1"},"optionalDependencies":{"mac":"1"}}"#);
+        put("node_modules/.pnpm/a@1.0.0/node_modules/a/package.json", r#"{"dependencies":{"c":"1"}}"#);
+        put("node_modules/.pnpm/a@1.0.0/node_modules/a/index.js", "1");
+        put("node_modules/.pnpm/c@2.0.0/node_modules/c/package.json", "{}");
+        put("node_modules/@s/b/package.json", "{}");
+        put("node_modules/tool/package.json", "{}");
+        put("node_modules/mac/package.json", r#"{"os":["darwin"]}"#);
+        symlink(".pnpm/a@1.0.0/node_modules/a", dir.path().join("node_modules/a")).unwrap();
+        symlink("../../c@2.0.0/node_modules/c", dir.path().join("node_modules/.pnpm/a@1.0.0/node_modules/c")).unwrap();
+        std::fs::write(other.path().join("package.json"), "{}").unwrap();
+        symlink(other.path(), dir.path().join("node_modules/far")).unwrap();
+
+        let copied = node(dir.path(), "", to.path(), false).unwrap();
+        assert_eq!(copied, Copied { packages: 3, missing: vec!["far".into(), "gone".into(), "mac".into()] });
+        assert!(to.path().join("node_modules/a/index.js").is_file());
+        assert!(to.path().join("node_modules/.pnpm/a@1.0.0/node_modules/c/package.json").is_file());
+        assert!(!to.path().join("node_modules/tool").exists() && to.path().join("node_modules/far").symlink_metadata().is_err());
+        let to = tempfile::tempdir().unwrap();
+        assert_eq!(node(dir.path(), "", to.path(), true).unwrap().packages, 4);
     }
 }

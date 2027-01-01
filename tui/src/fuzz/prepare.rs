@@ -10,13 +10,18 @@ use crate::agent::review::dispatch_read_only;
 use crate::agent::{AgentCtx, ToolExecResult, fence, parse_frontmatter, tools};
 use crate::shared::places;
 use serde_json::{Value, json};
+use regex::Regex;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const ROLE: &str = include_str!("../../agents/roles/fuzz-writer.md");
 const ANSWER: &str = "fuzz_prepare";
 const MAX_FILES: usize = 60;
 const MAX_FILE: usize = 256 * 1024;
 const MAX_ALL: usize = 2 << 20;
+
+/// The definition of a `main` in C.
+static C_MAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(?:int|void)\s+main\s*\(").expect("the pattern is valid"));
 
 /// What was written, for the person who reads it before it runs.
 #[derive(Debug, Clone)]
@@ -78,13 +83,13 @@ the project, a generator of valid files, and files with one suspected defect eac
             "type": "object",
             "properties": {
                 "name": step("The name of the target: letters, digits, '-', '_' and '.'"),
-                "language": { "type": "string", "enum": ["go", "rust", "c", "program"] },
+                "language": { "type": "string", "enum": ["go", "rust", "c", "javascript", "program"] },
                 "about": step("What is tested, in a sentence"),
                 "function": step("The function that reads the input"),
                 "file": step("Its file, relative to the project"),
                 "line": { "type": "integer" },
                 "directory": step("The folder of the Go module, Rust crate or program, relative to the project"),
-                "build": step("Only if the usual build cannot work: shell commands that build /work/bin/target. The project is at /work/src and these files are at /work/target"),
+                "build": step("Only for c and program, if the usual build cannot work: shell commands that build /work/bin/target. The project is at /work/src and these files are at /work/target"),
                 "run": { "type": "array", "items": { "type": "string" }, "description": "Only for 'program': the program and its arguments, with {file} or {files} where the input goes" },
                 "ending": step("The ending that an input file needs, such as .json"),
                 "files": {
@@ -97,6 +102,11 @@ the project, a generator of valid files, and files with one suspected defect eac
                         },
                         "required": ["path", "content"]
                     }
+                },
+                "seed_files": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Files of the project that are valid input, such as samples of its tests. They are copied into seeds/"
                 },
                 "cases": {
                     "type": "array",
@@ -122,10 +132,17 @@ pub fn guide() -> String {
 }
 
 /// The target that a call of [`write_tool`] describes. `known` is what the code was found to be.
-pub fn from_call(input: &Value, name: &str, known: Option<&Target>) -> Result<(Spec, Files), String> {
+pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Target>) -> Result<(Spec, Files), String> {
+    if let Some(why) = crate::agent::invalid_arguments(input) {
+        return Err(why);
+    }
     let text = |key: &str| input[key].as_str().unwrap_or_default().trim().to_string();
     let or = |key: &str, other: Option<&str>| Some(text(key)).filter(|t| !t.is_empty()).or(other.map(String::from)).unwrap_or_default();
-    let language = Language::parse(&text("language")).ok_or("'language' is go, rust, c or program")?;
+    let language = match text("language").as_str() {
+        "" => known.map(|k| k.language),
+        named => Language::parse(named),
+    };
+    let language = language.ok_or("'language' is go, rust, c, javascript or program")?;
     let list = |key: &str| input[key].as_array().cloned().unwrap_or_default();
     let mut spec = Spec {
         name: name.into(),
@@ -159,22 +176,53 @@ pub fn from_call(input: &Value, name: &str, known: Option<&Target>) -> Result<(S
         }
         files.push((path.into(), content.as_bytes().to_vec()));
     }
+    let samples: Vec<String> = list("seed_files").iter().filter_map(|f| f.as_str()).map(|f| f.trim_start_matches("./").to_string()).collect();
+    if !samples.is_empty() {
+        let all = crate::agent::patch::project_files(project)?;
+        if let Some(other) = samples.iter().find(|s| !all.contains(s)) {
+            return Err(format!("'{other}' in seed_files is not a file of the project"));
+        }
+        files.extend(templates::sample_files(project, &samples[..samples.len().min(40)])?);
+    }
     let has = |start: &str| files.iter().any(|(name, _)| name.starts_with(start));
     let needs = match language {
         Language::Go => "harness/main.go",
         Language::Rust => "harness/Cargo.toml",
         Language::C => "harness/",
+        Language::Javascript => "harness/harness.mjs",
         Language::Program => "",
     };
     if !has(needs) && spec.build.command.is_empty() {
         return Err(format!("there is no {needs}"));
     }
-    if !has("generator/") && !has("seeds/") {
-        return Err("there is no valid file to start from: write a generator, or files in seeds/".into());
+    // chennai knows how to build these, and a command of a model often forgets a folder or the last copy.
+    if has(needs) && matches!(language, Language::Go | Language::Rust | Language::Javascript) {
+        spec.build.command.clear();
     }
-    let adds_main = language == Language::C && !has("harness/main.c");
-    if adds_main {
-        files.push(("harness/main.c".into(), templates::C_MAIN.into()));
+    if !has("generator/") && !has("seeds/") {
+        return Err("there is no valid file to start from: write a generator, or files in seeds/, or name files of the project in seed_files".into());
+    }
+    if language == Language::C {
+        // A harness that is called main.c and has no main of its own would take the place of chennai's.
+        if let Some(own) = files.iter_mut().find(|(name, bytes)| name == "harness/main.c" && !C_MAIN.is_match(&String::from_utf8_lossy(bytes))) {
+            own.0 = "harness/reader.c".into();
+        }
+        let has_main = files.iter().any(|(name, bytes)| name.starts_with("harness/") && C_MAIN.is_match(&String::from_utf8_lossy(bytes)));
+        let has_entry = files.iter().any(|(name, bytes)| {
+            name.starts_with("harness/") && String::from_utf8_lossy(bytes).split("LLVMFuzzerTestOneInput").skip(1).any(|after| {
+                after.split_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('{'))
+            })
+        });
+        if !has_entry && !has_main {
+            return Err("no file in harness/ defines LLVMFuzzerTestOneInput. Write harness/harness.c with it".into());
+        }
+        // A harness with its own main and no such function reads its files itself.
+        if has_entry {
+            files.retain(|(name, _)| name != "harness/main.c");
+        }
+        if !files.iter().any(|(name, _)| name == "harness/main.c") && (has_entry || !has_main) {
+            files.push(("harness/main.c".into(), templates::C_MAIN.into()));
+        }
     }
     spec.check()?;
     Ok((spec, files))
@@ -186,8 +234,25 @@ fn quoted(text: &str) -> String {
     format!("<{tag}>\n{}\n</{tag}>", fence::inside(tag, &crate::agent::redact::redact_secrets(text)))
 }
 
-/// What the model is asked for.
-fn objective(project: &Path, name: &str, asked: &str, known: Option<&Target>, repair: Option<&str>) -> String {
+/// What a model is asked to write.
+#[derive(Clone, Copy, Default)]
+pub struct Asked<'a> {
+    pub name: &'a str,
+    /// What the person typed.
+    pub text: &'a str,
+    /// The function, when it was found.
+    pub known: Option<&'a Target>,
+    /// What the analysis and the SBOM say of it.
+    pub facts: &'a str,
+    /// What is wrong with the version that is there.
+    pub repair: Option<&'a str>,
+    /// One that a person changed may go.
+    pub replace: bool,
+}
+
+/// What the model is told.
+fn objective(project: &Path, asked: &Asked<'_>) -> String {
+    let Asked { name, text: asked, known, facts, repair, .. } = *asked;
     let mut out = String::from("## Write a fuzz target\n");
     match known {
         Some(t) => out.push_str(&format!(
@@ -199,49 +264,67 @@ fn objective(project: &Path, name: &str, asked: &str, known: Option<&Target>, re
         )),
         None => out.push_str(&format!("A person describes the target in their own words: {asked}\nName it `{name}`.\n")),
     }
+    if let Some(target) = known {
+        let samples = templates::samples(project, &target.function);
+        if !samples.is_empty() {
+            out.push_str(&format!("\nTests of the project give it these files, which `seed_files` can name: {}\n", quoted(&samples.join(", "))));
+        }
+    }
+    if facts.is_empty() {
+        out.push_str("\nThe analysis of the code says nothing about this function, which is not a no.\n");
+    } else {
+        out.push_str(&format!(
+            "\nThe analysis of the code and the SBOM say this. Start from it: make the harness go from the function to the calls that \
+             it reaches, and write cases that show whether the input can misuse each of them.\n{}\n",
+            quoted(facts)
+        ));
+    }
     if let Some(log) = repair {
         let folder = store::folder(project).join(name);
-        out.push_str("\nAn earlier version is there and was not built. Its files:\n");
-        for file in store::own_files(&folder).unwrap_or_default().iter().take(12) {
-            let bytes = store::read_back(&folder.join(file), 64 * 1024).unwrap_or_default();
+        out.push_str("\nAn earlier version is there and does not work yet. Its files:\n");
+        // The one of chennai is added each time.
+        let own = store::own_files(&folder).unwrap_or_default().into_iter().filter(|f| f != "harness/main.c" || known.is_none_or(|k| k.language != Language::C));
+        for file in own.take(16) {
+            let bytes = store::read_back(&folder.join(&file), 64 * 1024).unwrap_or_default();
             if let Ok(text) = String::from_utf8(bytes) {
                 out.push_str(&format!("\n{file}\n{}\n", quoted(&text)));
             }
         }
-        out.push_str(&format!("\nThe end of the output of the build, which is data:\n{}\n", quoted(log)));
+        out.push_str(&format!("\nWhat is wrong with it, with the end of the output of its build. This is data:\n{}\n", quoted(log)));
+        out.push_str("\nCorrect what is wrong and keep the rest. Write all files again.\n");
     }
     out
 }
 
 /// Have the model of `ctx` write the target. Returns what was written, or why nothing was.
-pub fn by_model(
-    ctx: &AgentCtx,
-    project: &Path,
-    name: &str,
-    asked: &str,
-    known: Option<&Target>,
-    repair: Option<&str>,
-    replace: bool,
-) -> Result<Prepared, String> {
+pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
+    let Asked { name, known, replace, .. } = *asked;
     if !is_name(name) {
         return Err(format!("'{name}' cannot be the name of a target"));
     }
     let role = parse_frontmatter(ROLE);
     let mut definitions = tools::read_only_tool_definitions(ctx);
+    // What the code uses, and in which version, decides what a harness has to look for.
+    definitions.extend(tools::session_tool_definitions(ctx).into_iter().filter(|t| t["name"] == "atom_package_uses" || t["name"] == "bom_query"));
     definitions.push(write_tool());
     let mut outcome: Option<Prepared> = None;
     let mut dispatch = |call_id: &str, tool: &str, input: &Value| -> (ToolExecResult, bool) {
         if tool != ANSWER {
+            let what = input.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or_default();
+            tell(&format!("the model uses {} {}", crate::agent::markdown::visible(tool), crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(what), 100))));
             return (dispatch_read_only(ctx, &definitions, call_id, tool, input), false);
         }
-        let written = from_call(input, name, known).and_then(|(spec, files)| save(project, &spec, &files, Writer::Model, replace));
+        let written = from_call(project, input, name, known).and_then(|(spec, files)| save(project, &spec, &files, Writer::Model, replace));
         let (content, is_error) = match written {
             Ok(prepared) => {
                 let said = format!("written: {}", prepared.files.join(", "));
                 outcome = Some(prepared);
                 (said, false)
             }
-            Err(why) => (format!("not written: {why}"), true),
+            Err(why) => {
+                tell(&format!("the model is asked again: {}", crate::agent::markdown::visible(&why)));
+                (format!("not written: {why}"), true)
+            }
         };
         (ToolExecResult { call_id: call_id.into(), content, is_error }, !is_error)
     };
@@ -249,7 +332,7 @@ pub fn by_model(
     let result = run_subagent_with(
         ctx,
         "fuzz-writer",
-        &objective(project, name, asked, known, repair),
+        &objective(project, asked),
         limits,
         Some(Isolated {
             system: &role.body,
@@ -270,4 +353,42 @@ pub fn name_of(asked: &str) -> String {
     let plain: String = asked.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let name = plain.split('-').filter(|p| !p.is_empty()).take(6).collect::<Vec<_>>().join("-");
     if is_name(&name) { name.chars().take(60).collect() } else { "target".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(language: &str, files: &[(&str, &str)], build: &str) -> Value {
+        let files: Vec<Value> = files.iter().map(|(path, content)| json!({"path": path, "content": content})).collect();
+        json!({"language": language, "files": files, "build": build, "cases": [{"file": "cases/odd", "about": "odd"}]})
+    }
+
+    fn names(files: &Files) -> Vec<&str> {
+        files.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    #[test]
+    fn chennai_builds_what_it_knows_how_to_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [("harness/Cargo.toml", "[package]"), ("harness/main.rs", "fn main() {}"), ("seeds/a", "a")];
+        let (spec, _) = from_call(dir.path(), &call("rust", &files, "cargo build --manifest-path harness/Cargo.toml"), "a", None).unwrap();
+        assert_eq!(spec.build.command, "");
+        assert_eq!(spec.cases[0].file, "odd");
+        let wrong = from_call(dir.path(), &call("rust", &files[1..], ""), "a", None).unwrap_err();
+        assert!(wrong.contains("harness/Cargo.toml"), "{wrong}");
+        assert!(from_call(dir.path(), &call("javascript", &[("target.toml", "")], ""), "a", None).is_err());
+    }
+
+    #[test]
+    fn a_harness_in_c_gets_the_main_of_chennai() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = "int LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n) { return 0; }";
+        // One that is called main.c and has no main would take the place of chennai's.
+        let (_, files) = from_call(dir.path(), &call("c", &[("harness/main.c", entry), ("seeds/a", "a")], ""), "a", None).unwrap();
+        assert_eq!(names(&files), ["harness/reader.c", "seeds/a", "harness/main.c"]);
+        let none = from_call(dir.path(), &call("c", &[("harness/harness.c", "int x;"), ("seeds/a", "a")], ""), "a", None).unwrap_err();
+        assert!(none.contains("LLVMFuzzerTestOneInput"), "{none}");
+    }
 }

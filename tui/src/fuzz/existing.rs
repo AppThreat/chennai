@@ -13,12 +13,14 @@ static GO_TEST: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^func (Fuzz\w*)\(
 static GO_TAKES: LazyLock<Regex> = LazyLock::new(|| regex(r"\.Fuzz\(\s*func\(\s*\w+ \*testing\.T\s*,([^)]*)\)"));
 static RUST_TARGET: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^\s*(?:libfuzzer_sys::)?fuzz_target!\s*[({]"));
 static C_TARGET: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^(?:extern\s+.C.\s+)?int\s+LLVMFuzzerTestOneInput\s*\("));
+static NODE_TARGET: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?m)^\s*(?:(?:module\.)?exports\.fuzz\s*=|export\s+(?:async\s+)?function\s+fuzz\s*\(|export\s+const\s+fuzz\s*=)")
+});
 /// The fuzz tests that chennai lists and does not run.
-static OTHERS: LazyLock<[(Regex, &'static [&'static str], &'static str); 3]> = LazyLock::new(|| {
+static OTHERS: LazyLock<[(Regex, &'static [&'static str], &'static str); 2]> = LazyLock::new(|| {
     [
         (regex(r"\bvoid\s+fuzzerTestOneInput\s*\(|@FuzzTest\b"), &["java", "kt"][..], "Jazzer"),
         (regex(r"\batheris\.(?:Setup|Fuzz)\s*\("), &["py"][..], "Atheris"),
-        (regex(r"(?:module\.exports\.fuzz\s*=|export\s+function\s+fuzz\s*\()"), &["js", "ts", "mjs", "cjs"][..], "Jazzer.js"),
     ]
 });
 
@@ -74,6 +76,19 @@ pub fn find(source: &Source<'_>) -> Vec<Target> {
                 let name = file.rsplit('/').next().unwrap_or(file).split('.').next().unwrap_or(file);
                 let mut target = base(Language::C, name, found.start(), "the project has this fuzz target, for libFuzzer");
                 target.input = "bytes".into();
+                target
+            })
+            .into_iter()
+            .collect(),
+        "js" | "mjs" | "cjs" | "ts" | "mts" | "cts" if !file.contains("node_modules/") => NODE_TARGET
+            .find(text)
+            .map(|found| {
+                let name = file.rsplit('/').next().unwrap_or(file).split('.').next().unwrap_or(file);
+                let mut target = base(Language::Javascript, name, found.start(), "the project has this fuzz target, for Jazzer.js");
+                target.input = "bytes".into();
+                if text.contains("FuzzedDataProvider") {
+                    target.cannot = Some("it takes its input through the FuzzedDataProvider of Jazzer.js, which chennai does not have".into());
+                }
                 target
             })
             .into_iter()
