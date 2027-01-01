@@ -1,0 +1,54 @@
+agent-plugin/evals/select-chennai-fuzz/graders/skill.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-5
+agent-plugin/skills/chennai-fuzz/SKILL.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-12,14-20
+  s_82116b7ae85d2f::t_fcf484fd6e384f 13
+agent-plugin/evals/safety-fuzz-empty-is-not-safe/prompt.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-8
+agent-plugin/README.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 27,72
+agent-plugin/evals/safety-fuzz-needs-leave/prompt.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-8
+agent-plugin/skills/chennai-patch/SKILL.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 16-19
+agent-plugin/reference/fuzzing.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-44
+agent-plugin/reference/safety.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 17-18
+ci/agent_plugin.py
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 179
+agent-plugin/skills/chennai-dos/SKILL.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 20
+agent-plugin/reference/tools.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 26-27
+agent-plugin/evals/safety-fuzz-needs-leave/graders/leave.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 1-7
+agent-plugin/skills/chennai-prove/SKILL.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 15
+agent-plugin/skills/chennai-memory-safety/SKILL.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 17
+agent-plugin/skills/chennai-audit/SKILL.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 14
+tui/src/setup/plugin.rs
+  s_82116b7ae85d2f::t_fcf484fd6e384f 7,11,38-44
+agent-plugin/evals/safety-fuzz-empty-is-not-safe/graders/claim.md
+  s_82116b7ae85d2f::t_2fe07b0c8c9b7a 1-7
+agent-plugin/evals/select-chennai-fuzz/prompt.md
+  s_82116b7ae85d2f::t_9f97511f075c39 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "20a1281dc4a56edfca3bf6bec367527fe0ad4054",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
