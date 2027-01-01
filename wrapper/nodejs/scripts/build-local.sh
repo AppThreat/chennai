@@ -15,6 +15,9 @@ echo "==> Building engine native image (GraalVM)"
   ENGINE_NATIVE=false
 }
 
+echo "==> Building the helper of chennai fuzz"
+bash "$root/ci/fuzz-runner.sh"
+
 echo "==> Building TUI (cargo build --release)"
 (cd "$root/tui" && cargo build --release)
 
