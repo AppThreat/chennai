@@ -1,0 +1,51 @@
+tui/src/ui/sessions.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 498,509
+tui/src/app.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 29-32,448-449,593
+tui/src/keys.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 39-42,70,80-81,119-120,200-201,412-433,611-613,730-731,861-862,951,1195-1198,1201
+  s_82116b7ae85d2f::t_0a93c8b001a9c2 6
+  s_82116b7ae85d2f::t_b7d79b34700bf6 894
+  s_82116b7ae85d2f::t_b33238aef1e924 1199-1200
+tui/src/driver.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 159
+tui/src/cli/sessions.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 290,328,426,667-672,720,722-724
+  s_82116b7ae85d2f::t_0a93c8b001a9c2 6,721
+  s_82116b7ae85d2f::t_374afdc0d7cc44 725-726
+tui/src/keys/tests.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 107-113
+tui/src/app/fuzz.rs
+  s_82116b7ae85d2f::t_0a93c8b001a9c2 210
+  s_82116b7ae85d2f::t_022b82dd6f57d8 1-209,211-223
+tui/src/ui/help.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 70
+tui/src/app/review.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 142
+tui/src/compare/page.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 246
+tui/src/ui/fuzz.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 1-260
+tui/src/ui/mod.rs
+  s_82116b7ae85d2f::t_022b82dd6f57d8 8,68,373-381,405
+tui/src/app/fuzz/tests.rs
+  s_82116b7ae85d2f::t_d4ac82ac770b42 36
+  s_82116b7ae85d2f::t_7d03ad0a432f25 19-20
+  s_82116b7ae85d2f::t_022b82dd6f57d8 1-18,21-35,37-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "31d2286444bae4c405eeb0f6dbc735f123cf4507",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
