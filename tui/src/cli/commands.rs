@@ -314,6 +314,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             }
             Ok(())
         }
+        CliCommand::Fuzz { what } => super::fuzz::run(what),
         CliCommand::Patch {
             finding,
             path,

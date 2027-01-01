@@ -13,4 +13,6 @@ for processor in x86_64 aarch64; do
   env "$variable=rust-lld" cargo build --release --locked --target "$target"
   cp "target/$target/release/chennai-fuzz-runner" "dist/chennai-fuzz-runner-$processor"
 done
+# The build of tui/ looks for the new files only when its script changed.
+touch ../tui/build.rs
 ls -l dist

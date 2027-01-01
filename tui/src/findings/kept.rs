@@ -21,6 +21,23 @@ pub fn found_by_audit(finding: &Finding) -> bool {
     finding.origin == Some(Origin::Agent)
 }
 
+/// Who found it, where that was not the rules.
+pub fn found_by(finding: &Finding) -> Option<&'static str> {
+    match finding.origin {
+        Some(Origin::Agent) => Some("audit"),
+        Some(Origin::Fuzz) => Some("fuzz"),
+        _ => None,
+    }
+}
+
+/// The same as words for a line about the finding.
+pub fn found_by_words(finding: &Finding) -> Option<&'static str> {
+    match found_by(finding)? {
+        "fuzz" => Some("found by fuzzing"),
+        _ => Some("found by an audit"),
+    }
+}
+
 /// What a finding is about, as it is now.
 pub(crate) struct Looked<'a> {
     pub(crate) sources: Sources<'a>,
@@ -143,7 +160,7 @@ pub(crate) fn add_of_runs(
                 rules.reproduction = rules.reproduction.take().or(kept.reproduction);
             }
             None => {
-                kept.origin = Some(Origin::Agent);
+                kept.origin = Some(if kept.origin == Some(Origin::Fuzz) { Origin::Fuzz } else { Origin::Agent });
                 own.findings.push(kept);
             }
         }

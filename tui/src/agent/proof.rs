@@ -39,6 +39,8 @@ pub enum ProofKind {
     Dataflow,
     /// A record in an analyzer's report, such as a missing hardening flag of a binary.
     Evidence,
+    /// A run of the code that failed, each time it was repeated.
+    Execution,
 }
 
 impl ProofState {

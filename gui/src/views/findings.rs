@@ -7,7 +7,7 @@ use crate::state::findings::{GROUPINGS, Row, SEVERITIES};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::agent::markdown::visible;
 use chennai::agent::triage::Triage;
-use chennai::findings::{Choice, Grouping, Progress, found_by_audit, plain_title, set_aside};
+use chennai::findings::{Choice, Grouping, Progress, found_by, plain_title, set_aside};
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
 use std::borrow::Cow;
@@ -86,7 +86,7 @@ fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
     if let Some(cwe) = &finding.cwe {
         what = format!("{what}  \u{b7}  {}", visible(cwe));
     }
-    let audit = || found_by_audit(finding).then(|| "audit".to_string());
+    let audit = || found_by(finding).map(str::to_string);
     let state = finding.triage.as_ref().map(Triage::words).map(|w| visible(&w)).or_else(audit);
     let label = format!(
         "{:?} {title} {what}{}",

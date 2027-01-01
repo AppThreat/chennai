@@ -463,7 +463,8 @@
         "kind": {
           "enum": [
             "dataflow",
-            "evidence"
+            "evidence",
+            "execution"
           ]
         },
         "state": {
@@ -610,7 +611,8 @@
         "origin": {
           "enum": [
             "rules",
-            "agent"
+            "agent",
+            "fuzz"
           ],
           "description": "Who found it. Written with the findings of agents; absent from those of the rules."
         },
@@ -1123,7 +1125,8 @@
           "enum": [
             "marker",
             "bypass",
-            "access"
+            "access",
+            "input"
           ]
         },
         "runs": {

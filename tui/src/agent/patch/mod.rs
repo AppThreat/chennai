@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use vet::Analysis;
 use vet::{Baseline, PathState, Vetted, vet};
-use workspace::{Diff, apply_edits, copy_again, copy_project};
+pub(crate) use workspace::{copy_project, project_files};
+use workspace::{Diff, apply_edits, copy_again};
 
 const PATCHER: &str = include_str!("../../../agents/roles/patcher.md");
 const REVIEWER: &str = include_str!("../../../agents/roles/patch-reviewer.md");

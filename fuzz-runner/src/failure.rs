@@ -353,6 +353,12 @@ impl Failure {
     /// What is the same for two inputs that fail for one reason: the kind, and the innermost functions
     /// of the project. Without any the summary stands in, and it always does for a difference.
     pub fn signature(&self, is_project: impl Fn(&str) -> bool) -> String {
+        // Where in its loop a program is when it is asked differs from one time to the next. The function
+        // that the project was entered by does not.
+        if self.kind == Kind::Hang {
+            let entry = self.own(is_project).filter(|f| !f.function.is_empty()).last();
+            return format!("hang||{}", entry.map_or("", |f| f.function.as_str()));
+        }
         let mut named: Vec<String> = Vec::new();
         for frame in self.own(is_project) {
             let name = if frame.function.is_empty() {

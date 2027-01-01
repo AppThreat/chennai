@@ -1,0 +1,484 @@
+//! `chennai fuzz`.
+
+use super::args::{FuzzCommand, FuzzModel, FuzzRun};
+use super::{begin, exit_unreadable};
+use chennai::agent::report::MinSeverity;
+use chennai::agent::{self, AgentCtx};
+use chennai::config::Config;
+use chennai::fuzz::store::{self, Ask, Writer};
+use chennai::fuzz::{Limits, NOT_ALLOWED, Run, State, Verdict, judge, prepare, run, targets, words};
+use chennai::session;
+use chennai::shared::programs::RealPath;
+use chennai::shared::{places, run as processes};
+use chennai::views::escaped_json;
+use serde_json::json;
+use std::collections::BTreeSet;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+fn print(value: &serde_json::Value) {
+    println!("{}", escaped_json(&serde_json::to_string_pretty(value).unwrap_or_default()));
+}
+
+/// The project, without links.
+fn project(path: &Path) -> PathBuf {
+    let path = path.real_path().unwrap_or_else(|e| exit_unreadable(&format!("{}: {e}", path.display())));
+    if !path.is_dir() {
+        exit_unreadable("chennai fuzz needs a project directory with source code");
+    }
+    path
+}
+
+fn refuse(why: &str) -> ! {
+    exit_unreadable(&chennai::agent::markdown::visible(why))
+}
+
+fn allowed(allow: bool) {
+    if allow {
+        return;
+    }
+    if io::stdin().is_terminal() && io::stderr().is_terminal() && !chennai::events::enabled() {
+        eprintln!("A fuzz run executes the code of this project, in a container without a network.");
+        if yes("Allow it for this run?") {
+            return;
+        }
+    }
+    refuse(NOT_ALLOWED)
+}
+
+fn yes(question: &str) -> bool {
+    eprint!("{question} [y/N] ");
+    let _ = io::stderr().flush();
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// Let a person look at a harness that they did not write, before it runs.
+fn reviewed(target: &store::Target, accept: bool) {
+    if !target.unseen {
+        return;
+    }
+    if !accept {
+        let who = match target.writer {
+            Writer::Model => "A model wrote this harness, and nobody has let it run yet",
+            _ => "The harness is new or was changed",
+        };
+        eprintln!("{who}. It and its generator run in the container.");
+        for name in store::own_files(&target.folder).unwrap_or_default().iter().take(30) {
+            eprintln!("  {}", target.folder.join(name).display());
+        }
+        let can_ask = io::stdin().is_terminal() && io::stderr().is_terminal() && !chennai::events::enabled();
+        if !can_ask {
+            refuse("read the files of the target, and let them run with --accept-harness");
+        }
+        if !yes("Run it?") {
+            refuse("the harness was not accepted");
+        }
+    }
+    store::accept(target).unwrap_or_else(|e| refuse(&e));
+}
+
+fn limits(o: &FuzzRun) -> Limits {
+    Limits {
+        seconds: o.time,
+        input_ms: o.input_timeout,
+        memory_mb: o.memory,
+        disk_mb: o.disk,
+        ..Limits::default()
+    }
+}
+
+fn model(project: &Path, o: &FuzzModel) -> Option<AgentCtx> {
+    let mut config = Config::load_with_base_url(
+        o.provider.as_deref(), o.model.as_deref(), o.api_key.as_deref(), o.base_url.as_deref(),
+        false, o.effort.as_deref(), false, None, None, Some(o.token_budget),
+    );
+    config.role_models = Default::default();
+    if !config.enabled {
+        return None;
+    }
+    let provider = agent::create_provider(&config).unwrap_or_else(|e| refuse(&format!("provider: {e}")));
+    let mut ctx = AgentCtx { orchestrate: false, token_budget: o.token_budget, ..AgentCtx::new(provider, &config) };
+    ctx.source_root = Some(project.to_string_lossy().into_owned());
+    Some(ctx)
+}
+
+pub fn run(command: &FuzzCommand) -> Outcome {
+    match command {
+        FuzzCommand::Targets { path, since, no_analysis, engine, all, json } => {
+            list_targets(&project(path), since.as_deref(), *no_analysis, engine.as_deref(), *all, *json)
+        }
+        FuzzCommand::Prepare { target, path, template, program, build, seed_dir, repair, replace, model, json } => {
+            let project = project(path);
+            begin(&project);
+            let _recording = session::Recording::start(&project, &store::folder(&project));
+            let how = How { template: *template, program: program.as_deref(), build: build.as_deref(), seed_dir: seed_dir.as_deref(), repair: *repair, replace: *replace };
+            write(&project, target, &how, model, *json)
+        }
+        FuzzCommand::Run { target, path, options } => {
+            allowed(options.allow_fuzz);
+            let project = project(path);
+            begin(&project);
+            let name = match target {
+                Some(name) => name.clone(),
+                None => first(&project),
+            };
+            let _recording = session::Recording::start(&project, &store::folder(&project));
+            let target = loaded(&project, &name);
+            reviewed(&target, options.accept_harness);
+            let asked = asked(options);
+            let new = run::begin(&target, &asked);
+            go(&project, target, new, options, &asked)
+        }
+        FuzzCommand::Resume { run: name, path, options } => {
+            allowed(options.allow_fuzz);
+            let project = project(path);
+            begin(&project);
+            let mut old = store::find_run(&project, name.as_deref()).unwrap_or_else(|e| refuse(&e));
+            if matches!(old.state, State::Done | State::Stopped) && old.seconds >= old.budget && options.more_time.is_none() {
+                refuse("this run is over. Give it more time with --more-time, or start a new one");
+            }
+            old.budget += options.more_time.unwrap_or(0);
+            let _recording = session::Recording::start(&project, &store::folder(&project));
+            let target = loaded(&project, &old.target);
+            reviewed(&target, options.accept_harness);
+            let mut asked = asked(options);
+            asked.limits.seconds = old.budget;
+            go(&project, target, old, options, &asked)
+        }
+        FuzzCommand::Repeat { what, path, target, times, options } => {
+            allowed(options.allow_fuzz);
+            repeat(&project(path), what, target.as_deref(), *times, options)
+        }
+        FuzzCommand::Minimize { result, seconds, path, options } => {
+            allowed(options.allow_fuzz);
+            minimize(&project(path), result, *seconds, options)
+        }
+        FuzzCommand::List { path, json } => {
+            let all = store::runs(&project(path));
+            if *json {
+                print(&json!({ "runs": all }));
+                return Ok(());
+            }
+            if all.is_empty() {
+                println!("There is no fuzz run yet.");
+            }
+            for run in all {
+                let when = chrono::DateTime::from_timestamp(run.started, 0).map_or(String::new(), |t| t.format("%Y-%m-%d %H:%M").to_string());
+                println!("{}  {when}  {}  {}", run.id, run.target, words::summary(&run));
+            }
+            Ok(())
+        }
+        FuzzCommand::Show { what, path, json } => show(&project(path), what.as_deref(), *json),
+        FuzzCommand::Pause { run, path } => ask(&project(path), run.as_deref(), Ask::Pause),
+        FuzzCommand::Stop { run, path } => ask(&project(path), run.as_deref(), Ask::Stop),
+    }
+}
+
+fn loaded(project: &Path, name: &str) -> store::Target {
+    if let Ok(target) = store::load(project, name) {
+        return target;
+    }
+    // A fuzz test of the project needs no harness of its own, so it can run at once.
+    let found = targets::find(project, &Default::default(), None).unwrap_or_else(|e| refuse(&e));
+    match found.iter().find(|t| t.name == name && t.cannot.is_none() && !t.existing.is_empty()) {
+        Some(target) => {
+            prepare::by_template(project, target, false).unwrap_or_else(|e| refuse(&e));
+            store::load(project, name).unwrap_or_else(|e| refuse(&e))
+        }
+        None => refuse(&store::load(project, name).err().unwrap_or_default()),
+    }
+}
+
+/// The target when none is named: the only one, or the first that is ready.
+fn first(project: &Path) -> String {
+    let ready = store::names(project);
+    if let [one] = ready.as_slice() {
+        return one.clone();
+    }
+    let found = targets::find(project, &Default::default(), None).unwrap_or_else(|e| refuse(&e));
+    match found.into_iter().find(|t| t.ready) {
+        Some(target) => target.name,
+        None => refuse("no target has a harness yet. See what there is with: chennai fuzz targets"),
+    }
+}
+
+fn asked(o: &FuzzRun) -> run::Options {
+    run::Options {
+        image: o.image.clone(),
+        seed: o.seed,
+        limits: limits(o),
+        no_native: o.no_native,
+        inputs: o.input.clone(),
+    }
+}
+
+fn go(project: &Path, target: store::Target, new: Run, o: &FuzzRun, asked: &run::Options) -> Outcome {
+    let cancel: Arc<AtomicBool> = Arc::default();
+    processes::stop_softly(&cancel);
+    let mut last = (State::Failed, String::new());
+    let quiet = !io::stderr().is_terminal();
+    let id = new.id.clone();
+    eprintln!("[fuzz] Run {id} of {}, at most {} of inputs. Ctrl-C pauses it.", new.target, words::time(new.budget));
+    let result = run::go(project, target, new, asked, &cancel, &mut |run, what| {
+        if what.is_empty() {
+            return;
+        }
+        chennai::events::emit(chennai::events::Event::Progress { message: what.into(), percent: Some(words::percent(run)) });
+        // A line for each step, and while it runs one that is written over where a person looks on.
+        if run.state != State::Running || last.0 != State::Running || !quiet {
+            let end = if run.state == State::Running && last.0 == State::Running { "\r" } else { "\n" };
+            if end == "\n" && last.1 == "\r" {
+                eprintln!();
+            }
+            eprint!("[fuzz] {what}{}{end}", " ".repeat(12));
+            last = (run.state, end.into());
+        }
+    });
+    if last.1 == "\r" {
+        eprintln!();
+    }
+    let run = result.unwrap_or_else(|why| refuse(&why));
+    chennai::fuzz::finding::said(project, &run);
+    if o.json {
+        print(&json!(run));
+    } else {
+        print!("{}", words::run(project, &run));
+    }
+    if !run.covered() && matches!(run.state, State::Done) {
+        chennai::events::finished(2, Some(format!("{} was not covered", run.target)));
+        processes::exit(2);
+    }
+    if run.state == State::Paused {
+        processes::exit(130);
+    }
+    if let Some(at_least) = o.fail_on
+        && fails(&run, at_least)
+    {
+        processes::exit(1);
+    }
+    Ok(())
+}
+
+fn fails(run: &Run, at_least: MinSeverity) -> bool {
+    let least: agent::finding::Severity = at_least.into();
+    run.confirmed().any(|f| words::severity(f, false) <= least)
+}
+
+fn list_targets(project: &Path, since: Option<&str>, no_analysis: bool, engine: Option<&str>, all: bool, as_json: bool) -> Outcome {
+    let only: Option<BTreeSet<String>> = since.map(|rev| {
+        agent::change::Change::since(project, rev).unwrap_or_else(|e| refuse(&e)).info.files.into_iter().collect()
+    });
+    let mut note = None;
+    let reach = if no_analysis {
+        Default::default()
+    } else {
+        begin(project);
+        let _recording = session::Recording::start(project, &chennai::startup::default_reports_dir(project));
+        targets::reach(project, engine).unwrap_or_else(|why| {
+            note = Some(format!("Where untrusted input goes is not known, because the code was not analyzed: {why}"));
+            Default::default()
+        })
+    };
+    let found = targets::find(project, &reach, only.as_ref()).unwrap_or_else(|e| refuse(&e));
+    if as_json {
+        print(&json!({ "schema": "chennai.fuzz.targets.v1", "targets": found, "note": note }));
+        return Ok(());
+    }
+    if found.is_empty() {
+        println!("No function that reads input was found in Go, Rust or C. A program can be a target: chennai fuzz prepare NAME --program 'cmd {{file}}'");
+    }
+    let shown = if all { found.len() } else { 20 };
+    for target in found.iter().take(shown) {
+        println!("{}", words::target(target));
+    }
+    if found.len() > shown {
+        println!("{} more are listed with --all.", found.len() - shown);
+    }
+    if let Some(note) = note {
+        println!("{}", agent::markdown::visible(&note));
+    }
+    if let Some(first) = found.iter().find(|t| t.cannot.is_none()) {
+        let next = if first.ready { format!("run {} --allow-fuzz", first.name) } else { format!("prepare {}", first.name) };
+        println!("Next: chennai fuzz {next}");
+    }
+    Ok(())
+}
+
+struct How<'a> {
+    template: bool,
+    program: Option<&'a str>,
+    build: Option<&'a str>,
+    seed_dir: Option<&'a str>,
+    repair: bool,
+    replace: bool,
+}
+
+fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: bool) -> Outcome {
+    let prepared = if let Some(program) = how.program {
+        if !chennai::fuzz::spec::is_name(asked) {
+            refuse("with --program, TARGET is a name of letters, digits, '-', '_' and '.'");
+        }
+        let spec = chennai::fuzz::templates::program(asked, program, how.build.unwrap_or_default(), how.seed_dir.unwrap_or_default());
+        // The person gave the commands, so there is nothing that they have not seen.
+        prepare::save(project, &spec, &Vec::new(), Writer::Chennai, how.replace)
+    } else {
+        let found = targets::find(project, &Default::default(), None).unwrap_or_else(|e| refuse(&e));
+        let known = found.iter().find(|t| t.name == asked || t.function == asked);
+        let name = known.map_or_else(|| prepare::name_of(asked), |k| k.name.clone());
+        let ctx = (!how.template).then(|| model(project, o)).flatten();
+        match (ctx, known) {
+            // What the project has needs no harness.
+            (_, Some(target)) if !target.existing.is_empty() => prepare::by_template(project, target, how.replace),
+            (Some(ctx), known) => {
+                processes::stop_softly(&ctx.cancel);
+                eprintln!("[fuzz] A model reads the code and writes the harness. Nothing is run.");
+                let log = how.repair.then(|| {
+                    let path = store::folder(project).join(&name).join("build.log");
+                    String::from_utf8_lossy(&store::read_back(&path, 1 << 20).unwrap_or_else(|e| refuse(&e))).into_owned()
+                });
+                let written = prepare::by_model(&ctx, project, &name, asked, known, log.as_deref(), how.replace);
+                let used = ctx.token_ledger.lock().unwrap().snapshot();
+                eprintln!("[fuzz] {} tokens.", agent::budget::weighted_tokens(&used));
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    processes::exit(130);
+                }
+                written
+            }
+            (None, Some(target)) => {
+                if !how.template {
+                    eprintln!("[fuzz] No key for a model is set, so a template is used. It has no generator and no cases.");
+                }
+                prepare::by_template(project, target, how.replace)
+            }
+            (None, None) => Err(format!(
+                "'{}' is not a target that chennai found, and describing one in words needs a model: set a key for one",
+                agent::markdown::visible(asked)
+            )),
+        }
+    };
+    let prepared = prepared.unwrap_or_else(|e| refuse(&e));
+    if as_json {
+        print(&json!({ "name": prepared.name, "folder": prepared.folder, "files": prepared.files, "written_by": prepared.writer.name() }));
+        return Ok(());
+    }
+    println!("{} is ready. Read it, and change what you like:", prepared.name);
+    for file in &prepared.files {
+        println!("  {}", prepared.folder.join(file).display());
+    }
+    println!("Nothing was run. Next: chennai fuzz run {} --allow-fuzz", prepared.name);
+    Ok(())
+}
+
+fn repeat(project: &Path, what: &str, target: Option<&str>, times: u32, o: &FuzzRun) -> Outcome {
+    begin(project);
+    let (name, bytes, known, usual) = match (target, store::find_result(project, what)) {
+        (None, Ok((run, found))) => {
+            let path = store::run_folder(project, &run.target, &run.id).join(found.best());
+            let bytes = store::read_back(&path, 64 << 20).unwrap_or_else(|e| refuse(&e));
+            (run.target.clone(), bytes, Some(found), run.usual_kb)
+        }
+        (Some(target), _) => {
+            let bytes = store::read_back(&places::resolved(Path::new(what)), 64 << 20).unwrap_or_else(|e| refuse(&e));
+            (target.to_string(), bytes, None, 0)
+        }
+        (None, Err(why)) => refuse(&format!("{why}. To try a file, name its target with --target")),
+    };
+    let target = loaded(project, &name);
+    reviewed(&target, o.accept_harness);
+    let cancel: Arc<AtomicBool> = Arc::default();
+    processes::stop_softly(&cancel);
+    let bench = run::build(project, target, &asked(o), &cancel, &mut |what| eprintln!("[fuzz] {what}")).unwrap_or_else(|e| refuse(&e));
+    let hang = known.as_ref().is_some_and(|k| k.kind == "hang");
+    let lost = known.as_ref().map(|k| k.lost.clone()).unwrap_or_default();
+    let all = judge::repeat_one(&bench, usual, &bytes, hang, &lost, times, &cancel).unwrap_or_else(|e| refuse(&e));
+    let failed = all.iter().filter(|(ran, ..)| ran.kind.is_some()).count();
+    let first = all.iter().find(|(ran, ..)| ran.kind.is_some());
+    if o.json {
+        let runs: Vec<_> = all
+            .iter()
+            .map(|(ran, stack, output)| json!({
+                "kind": ran.kind, "summary": ran.summary, "exit": ran.exit, "milliseconds": ran.milliseconds,
+                "memory_kb": ran.kilobytes, "stack": stack, "output": output,
+            }))
+            .collect();
+        print(&json!({ "target": name, "failed": failed, "runs": runs }));
+    } else if let Some((ran, _, output)) = first {
+        println!("It fails in {failed} of {} processes: {}", all.len(), agent::markdown::visible(&ran.summary));
+        println!("\n{output}");
+    } else {
+        let (ran, ..) = &all[0];
+        println!("It does not fail. The program ended with {} after {} ms.", agent::markdown::visible(&ran.exit), ran.milliseconds);
+    }
+    if failed > 0 {
+        processes::exit(1);
+    }
+    Ok(())
+}
+
+fn minimize(project: &Path, id: &str, seconds: u64, o: &FuzzRun) -> Outcome {
+    begin(project);
+    let (mut run, mut found) = store::find_result(project, id).unwrap_or_else(|e| refuse(&e));
+    if found.verdict != Verdict::Confirmed || !found.lost.is_empty() {
+        refuse("only a confirmed failure of the program itself can be made smaller");
+    }
+    let target = loaded(project, &run.target);
+    reviewed(&target, o.accept_harness);
+    let cancel: Arc<AtomicBool> = Arc::default();
+    processes::stop_softly(&cancel);
+    let bench = run::build(project, target, &asked(o), &cancel, &mut |what| eprintln!("[fuzz] {what}")).unwrap_or_else(|e| refuse(&e));
+    let folder = store::run_folder(project, &run.target, &run.id);
+    eprintln!("[fuzz] Looking for a smaller input, for at most {}...", words::time(seconds));
+    let done = judge::minimize(&bench, run.usual_kb, &folder, &mut found, seconds, &cancel).unwrap_or_else(|e| refuse(&e));
+    if !done {
+        refuse("the failure did not happen again, so there is nothing to make smaller");
+    }
+    let (now, before) = (found.minimized_bytes.unwrap_or(0), found.bytes);
+    println!("{now} bytes, from {before}: {}", folder.join(found.best()).display());
+    if let Some(known) = run.results.iter_mut().find(|r| r.id == found.id) {
+        *known = found;
+    }
+    store::write_run(project, &run).unwrap_or_else(|e| refuse(&e));
+    Ok(())
+}
+
+fn show(project: &Path, what: Option<&str>, as_json: bool) -> Outcome {
+    if let Some(id) = what
+        && let Ok((run, found)) = store::find_result(project, id)
+    {
+        if as_json {
+            print(&json!({ "run": run.id, "target": run.target, "result": found }));
+            return Ok(());
+        }
+        print!("{}", words::result(project, &run, &found));
+        println!("\n{}", found.output);
+        for place in &found.stack {
+            let line = place.line.map_or(String::new(), |l| format!(":{l}"));
+            println!("  {} {}{line}{}", place.function, place.file, place.package.as_ref().map_or(String::new(), |p| format!(" of {p}")));
+        }
+        return Ok(());
+    }
+    let run = store::find_run(project, what).unwrap_or_else(|e| refuse(&e));
+    if as_json {
+        print(&json!(run));
+    } else {
+        print!("{}", words::run(project, &run));
+    }
+    Ok(())
+}
+
+fn ask(project: &Path, name: Option<&str>, what: Ask) -> Outcome {
+    let going: Vec<Run> = store::runs(project).into_iter().filter(|r| !r.state.is_over()).collect();
+    let run = match name {
+        Some(name) => going.into_iter().find(|r| r.id == name || r.target == name),
+        None => going.into_iter().next(),
+    };
+    let Some(run) = run else { refuse("no such run goes on") };
+    store::ask(project, &run, what).unwrap_or_else(|e| refuse(&e));
+    println!("{} was asked to {}.", run.id, if what == Ask::Pause { "pause" } else { "stop" });
+    Ok(())
+}

@@ -562,6 +562,14 @@ pub enum CliCommand {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Run code of the project on many damaged inputs, in a container, and report what fails.
+    ///
+    /// Only `run`, `resume`, `repeat` and `minimize` execute code of the project, and only with
+    /// --allow-fuzz. It runs in a container without a network, on a copy of the source.
+    Fuzz {
+        #[command(subcommand)]
+        what: FuzzCommand,
+    },
     /// Review a pull request, a commit, a branch or all of the code, and comment on it.
     ///
     /// The rules of `chennai scan` and, with a key, a model look at the change. What they find is
@@ -1171,4 +1179,208 @@ mod tests {
         assert!(parsed("chennai scan a").command.is_some());
         assert!(parsed("chennai --engine e scan a").command.is_some());
     }
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum FuzzCommand {
+    /// List the functions and programs that are worth fuzzing. Nothing of the project runs.
+    Targets {
+        /// Project directory (default: cwd).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only those in files that changed since this revision.
+        #[arg(long, value_name = "REV")]
+        since: Option<String>,
+        /// Do not analyze where untrusted input goes, which takes longer than the rest.
+        #[arg(long, default_value_t = false)]
+        no_analysis: bool,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// List all of them.
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Write the harness of a target, with valid files and files with suspected defects. Nothing of the
+    /// project runs.
+    ///
+    /// With a key for a model, the model reads the code and writes them. Without one a template is used.
+    Prepare {
+        /// The name of a target or of its function, or what to test in your own words.
+        target: String,
+        /// Project directory (default: cwd).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Ask no model, also when there is a key for one.
+        #[arg(long, default_value_t = false)]
+        template: bool,
+        /// A program that reads a file, such as "build/tool --check {file}". The project is at
+        /// /work/src in the container.
+        #[arg(long, value_name = "COMMAND")]
+        program: Option<String>,
+        /// Shell commands that build the program.
+        #[arg(long, value_name = "COMMANDS", requires = "program")]
+        build: Option<String>,
+        /// A folder of the project with valid files.
+        #[arg(long, value_name = "DIR", requires = "program")]
+        seed_dir: Option<String>,
+        /// Show the model its last harness and why it was not built.
+        #[arg(long, default_value_t = false, conflicts_with_all = ["template", "program"])]
+        repair: bool,
+        /// Replace a target that a person wrote or changed.
+        #[arg(long, default_value_t = false)]
+        replace: bool,
+        #[command(flatten)]
+        model: FuzzModel,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Fuzz a target: read the valid files, try the cases, change inputs until the time is up, and judge
+    /// what fails.
+    Run {
+        /// The target (default: the only one, or the first that is ready).
+        target: Option<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[command(flatten)]
+        options: FuzzRun,
+    },
+    /// Go on with a run that was paused or broken off.
+    Resume {
+        /// The run or its target (default: the latest run).
+        run: Option<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[command(flatten)]
+        options: FuzzRun,
+    },
+    /// Try one input again: that of a result, or a file. Ends with status 1 while it fails.
+    Repeat {
+        /// The id of a result, or with --target a file.
+        what: String,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// The target that the file is for.
+        #[arg(long)]
+        target: Option<String>,
+        /// How many new processes to try it in.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100))]
+        times: u32,
+        #[command(flatten)]
+        options: FuzzRun,
+    },
+    /// Look for a smaller input that fails in the same way.
+    Minimize {
+        /// The id of a result.
+        result: String,
+        /// Seconds to look for.
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        seconds: u64,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[command(flatten)]
+        options: FuzzRun,
+    },
+    /// List the runs.
+    List {
+        /// Project directory (default: cwd).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Show a run or a result (default: the latest run).
+    Show {
+        what: Option<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Have a run that goes on save what it has and end. `resume` goes on with it.
+    Pause {
+        run: Option<String>,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// Have a run that goes on judge what it has and end.
+    Stop {
+        run: Option<String>,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+/// What the commands that run code of the project share.
+#[derive(clap::Args, Debug)]
+pub struct FuzzRun {
+    /// Execute the code of the project, in a container without a network.
+    #[arg(long, default_value_t = false)]
+    pub allow_fuzz: bool,
+    /// Run a harness that a model wrote or that was changed, without being asked. Read it first.
+    #[arg(long, default_value_t = false)]
+    pub accept_harness: bool,
+    /// The container image to build and run in, which is pulled when it is not there. Without it an
+    /// image that is there is used.
+    #[arg(long, value_name = "IMAGE")]
+    pub image: Option<String>,
+    /// Seconds to spend on inputs.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=604_800))]
+    pub time: u64,
+    /// Seconds to add to a run that is resumed.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=604_800))]
+    pub more_time: Option<u64>,
+    /// The seed of the changes. The same seed gives the same inputs.
+    #[arg(long)]
+    pub seed: Option<u64>,
+    /// Milliseconds that one input may take.
+    #[arg(long, value_name = "MS", default_value_t = 2000, value_parser = clap::value_parser!(u64).range(50..=60_000))]
+    pub input_timeout: u64,
+    /// Megabytes of memory of the container.
+    #[arg(long, value_name = "MB", default_value_t = 2048, value_parser = clap::value_parser!(u64).range(128..=65_536))]
+    pub memory: u64,
+    /// Megabytes that the copy of the source and the build may take.
+    #[arg(long, value_name = "MB", default_value_t = 1024, value_parser = clap::value_parser!(u64).range(64..=65_536))]
+    pub disk: u64,
+    /// Leave out the fuzzer that the image or the project has.
+    #[arg(long, default_value_t = false)]
+    pub no_native: bool,
+    /// A file to try as it is, beside the cases. Can be given more than once.
+    #[arg(long, value_name = "FILE")]
+    pub input: Vec<PathBuf>,
+    /// End with status 1 if a confirmed result is at least this severe.
+    #[arg(long, value_enum, value_name = "SEVERITY")]
+    pub fail_on: Option<MinSeverity>,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+/// The model that writes a harness.
+#[derive(clap::Args, Debug)]
+pub struct FuzzModel {
+    /// The most weighted tokens the model may use.
+    #[arg(long, default_value_t = 400_000)]
+    pub token_budget: u64,
+    /// LLM provider to use (anthropic or openai).
+    #[arg(long)]
+    pub provider: Option<String>,
+    /// LLM model name.
+    #[arg(long)]
+    pub model: Option<String>,
+    /// API key for the LLM provider.
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Custom API base URL.
+    #[arg(long)]
+    pub base_url: Option<String>,
+    /// Reasoning effort: low, medium, high, xhigh or max.
+    #[arg(long)]
+    pub effort: Option<String>,
 }

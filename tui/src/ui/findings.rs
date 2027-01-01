@@ -413,7 +413,7 @@ fn finding_line(
     // The reason of a decision is in the text that explains the finding.
     let state = match &finding.triage {
         Some(t) => Some(format!("{}{}", t.state.words(), t.until.map(|d| format!(" until {d}")).unwrap_or_default())),
-        None if crate::findings::found_by_audit(finding) => Some("audit".into()),
+        None if crate::findings::found_by(finding).is_some() => crate::findings::found_by(finding).map(Into::into),
         None if !finding.asserted => Some("uncertain".into()),
         None => None,
     };

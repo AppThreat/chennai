@@ -1,0 +1,379 @@
+//! Whether a failure happens again, which failures are one, and the smallest input that shows it.
+
+use super::run::{Bench, lost};
+use super::runner::{Ran, Said};
+use super::{Found, HANG_MS, Place, Run, Verdict, store, templates};
+use crate::agent::markdown::visible;
+use crate::agent::redact::redact_secrets;
+use chennai_fuzz::failure::{self, Kind};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// In how many new processes a failure has to happen.
+pub const TIMES: u32 = 3;
+/// How many inputs of one failure are tried.
+const INPUTS: usize = 3;
+const MINIMIZED: usize = 12;
+const MINIMIZE_SECONDS: u64 = 10;
+const OUTPUT: usize = 6000;
+
+/// An input that failed once.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    /// Relative to the folder of the run.
+    pub input: String,
+    pub bytes: u64,
+    pub origin: String,
+    pub ran: Ran,
+    pub output: String,
+    pub records: Option<Vec<String>>,
+    pub lost: Vec<String>,
+}
+
+pub fn end_of(output: &str) -> String {
+    let clean = redact_secrets(&visible(output));
+    let from = clean.char_indices().rev().nth(OUTPUT).map_or(0, |(at, _)| at);
+    clean[from..].trim().to_string()
+}
+
+/// The beginning, which names the failure, and not its end.
+fn start_of(output: &str) -> String {
+    let clean = redact_secrets(&visible(output));
+    let at = ["ERROR: AddressSanitizer", "runtime error:", "panic:", "' panicked at", "fatal error:", "SIGQUIT"]
+        .iter()
+        .filter_map(|m| clean.find(m))
+        .min()
+        .map_or(0, |at| clean[..at].rfind('\n').map_or(0, |n| n + 1));
+    clean[at..].chars().take(OUTPUT).collect::<String>().trim().to_string()
+}
+
+impl Candidate {
+    /// Keep the input in the folder of the run. The name is its digest, so each is kept once.
+    pub fn new(folder: &Path, bytes: &[u8], origin: &str, ran: &Ran, output: &str) -> Result<Self, String> {
+        let input = format!("inputs/{}", &store::hex(&Sha256::digest(bytes))[..16]);
+        let path = folder.join(&input);
+        store::make(&folder.join("inputs"))?;
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Candidate {
+            input,
+            bytes: bytes.len() as u64,
+            origin: visible(origin),
+            ran: ran.clone(),
+            output: output.into(),
+            records: None,
+            lost: Vec::new(),
+        })
+    }
+
+    /// The reader succeeded and left these records out.
+    pub fn lose(&mut self, lost: Vec<String>, records: Option<Vec<String>>) {
+        self.ran.kind = Some(Kind::LostResult.name().into());
+        self.ran.signature = format!("lost_result|{}", self.origin);
+        self.ran.summary = lost_summary(&lost);
+        (self.lost, self.records) = (lost, records);
+    }
+
+    pub fn again(found: &Found, folder: &Path) -> Self {
+        let _ = folder;
+        Candidate {
+            input: found.input.clone(),
+            bytes: found.bytes,
+            origin: found.origin.clone(),
+            ran: Ran {
+                kind: Some(found.kind.clone()).filter(|k| !k.is_empty()),
+                signature: found.signature.clone(),
+                summary: found.summary.clone(),
+                ..Ran::default()
+            },
+            output: found.output.clone(),
+            records: None,
+            lost: found.lost.clone(),
+        }
+    }
+
+    pub fn unjudged(&self) -> Found {
+        Found {
+            id: id(&self.input, &self.ran.signature),
+            verdict: Verdict::Candidate,
+            kind: self.ran.kind.clone().unwrap_or_default(),
+            summary: visible(&self.ran.summary),
+            cwe: String::new(),
+            signature: self.ran.signature.clone(),
+            stack: Vec::new(),
+            origin: self.origin.clone(),
+            input: self.input.clone(),
+            bytes: self.bytes,
+            minimized: None,
+            minimized_bytes: None,
+            repeated: (0, 0),
+            milliseconds: self.ran.milliseconds,
+            memory_kb: self.ran.kilobytes,
+            output: start_of(&self.output),
+            lost: self.lost.clone(),
+        }
+    }
+}
+
+fn lost_summary(lost: &[String]) -> String {
+    let first = lost.first().map_or("", String::as_str);
+    format!("the reader reports success and leaves out {} records, such as {}", lost.len(), visible(first).chars().take(80).collect::<String>())
+}
+
+fn id(target: &str, signature: &str) -> String {
+    format!("fuzz-{}", &store::hex(&Sha256::digest(format!("{target}\0{signature}")))[..8])
+}
+
+/// The stack with the files as the project names them. Frames of the toolchain and the harness go.
+pub fn stack(bench: &Bench, output: &str, ran: &Ran) -> Vec<Place> {
+    let signal = ran.exit.strip_prefix("signal ").and_then(|s| s.parse().ok());
+    let ended = failure::Ended { exit: ran.exit.parse().ok(), signal };
+    let asked = output.find("SIGQUIT: quit").map(|at| format!("panic: stopped\n{}", &output[at..]));
+    let Some(failure) = failure::read(asked.as_deref().unwrap_or(output), ended) else { return Vec::new() };
+    let not_own = templates::not_own(&bench.target.spec);
+    let own = failure.frames.into_iter().filter(|f| !f.file.is_empty() && !not_own.iter().any(|n| f.file.starts_with(n.as_str())));
+    let mut out: Vec<Place> = own
+        .map(|f| {
+            let (file, package) = name_of(&f.file);
+            Place { function: visible(&f.function), file: visible(&file), line: f.line, package }
+        })
+        .collect();
+    out.dedup();
+    out.truncate(20);
+    out
+}
+
+/// A path in the container as the project names it, and the package when it is of one.
+fn name_of(file: &str) -> (String, Option<String>) {
+    if let Some(own) = file.strip_prefix("/work/src/") {
+        return (own.into(), None);
+    }
+    for packages in ["/work/cache/mod/", "/work/crates/"] {
+        let Some(inside) = file.strip_prefix(packages) else { continue };
+        // A module of Go has its version after the last `@`, and a crate after the last `-`.
+        let end = match inside.find('@') {
+            Some(at) => inside[at..].find('/').map_or(inside.len(), |n| at + n),
+            None => inside.find('/').unwrap_or(inside.len()),
+        };
+        let (package, path) = inside.split_at(end);
+        return (path.trim_start_matches('/').into(), Some(visible(package)));
+    }
+    (file.into(), None)
+}
+
+/// Try each candidate again and say what is known about it.
+pub fn judge(
+    bench: &Bench,
+    run: &Run,
+    folder: &Path,
+    candidates: Vec<Candidate>,
+    cancel: &AtomicBool,
+) -> Result<Vec<Found>, String> {
+    // A few inputs of each failure are enough, the smallest first.
+    let mut groups: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
+    for candidate in candidates {
+        let key = if candidate.ran.signature.is_empty() { candidate.input.clone() } else { candidate.ran.signature.clone() };
+        groups.entry(key).or_default().push(candidate);
+    }
+    let mut chosen: Vec<Candidate> = Vec::new();
+    for group in groups.values_mut() {
+        group.sort_by_key(|c| (c.bytes, c.input.clone()));
+        group.dedup_by(|a, b| a.input == b.input);
+        let most = if group[0].ran.kind.as_deref() == Some("hang") { 1 } else { INPUTS };
+        chosen.extend(group.drain(..).take(most));
+    }
+    if chosen.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (slow, quick): (Vec<Candidate>, Vec<Candidate>) =
+        chosen.into_iter().partition(|c| c.ran.kind.as_deref() == Some("hang"));
+    let mut tried = repeat(bench, run, folder, &quick, bench.limits.input_ms, cancel)?;
+    // What took too long here gets the time that a hang is judged by.
+    let late: Vec<Candidate> = tried
+        .iter()
+        .filter(|(_, runs)| runs.iter().any(|(r, _)| r.kind.as_deref() == Some("hang")))
+        .map(|(c, _)| c.clone())
+        .collect();
+    tried.retain(|(c, _)| !late.iter().any(|l| l.input == c.input));
+    tried.extend(repeat(bench, run, folder, &[slow, late].concat(), HANG_MS, cancel)?);
+
+    let mut out: BTreeMap<String, Found> = BTreeMap::new();
+    for (candidate, runs) in tried {
+        let found = verdict(bench, &candidate, &runs);
+        match out.get(&found.signature) {
+            Some(known) if (known.verdict, known.bytes) <= (found.verdict, found.bytes) => {}
+            _ => drop(out.insert(found.signature.clone(), found)),
+        }
+    }
+    let mut all: Vec<Found> = out.into_values().collect();
+    // A failure that was confirmed with one input needs no second entry for an input that was not.
+    let places: BTreeSet<String> = all.iter().filter(|f| f.verdict == Verdict::Confirmed).map(|f| f.signature.clone()).collect();
+    all.retain(|f| f.verdict == Verdict::Confirmed || !places.contains(&f.signature));
+    for found in all.iter_mut().filter(|f| f.verdict == Verdict::Confirmed && f.lost.is_empty()).take(MINIMIZED) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        // The input as it is will do where this does not work.
+        let _ = minimize(bench, run.usual_kb, folder, found, MINIMIZE_SECONDS, cancel);
+    }
+    Ok(all)
+}
+
+type Runs = Vec<(Candidate, Vec<(Ran, String)>)>;
+
+fn repeat(
+    bench: &Bench,
+    run: &Run,
+    folder: &Path,
+    candidates: &[Candidate],
+    input_ms: u64,
+    cancel: &AtomicBool,
+) -> Result<Runs, String> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = bench.out("judge")?;
+    let mut files = Vec::new();
+    for (number, candidate) in candidates.iter().enumerate() {
+        std::fs::create_dir_all(out.join("in")).map_err(|e| e.to_string())?;
+        std::fs::copy(folder.join(&candidate.input), out.join(format!("in/{number}"))).map_err(|e| e.to_string())?;
+        files.push(format!("/out/in/{number}"));
+    }
+    let mut runs: BTreeMap<u64, Vec<(Ran, String)>> = BTreeMap::new();
+    bench.each(&files, TIMES, input_ms, run.usual_kb, &out, cancel, &mut |ran| {
+        let text = |ending: &str| {
+            let bytes = store::read_back(&out.join(format!("{}.{ending}", ran.kept)), 16 << 20).unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let mut ran = ran.clone();
+        if let Some(candidate) = candidates.get(ran.number as usize)
+            && ran.kind.is_none()
+            && !candidate.lost.is_empty()
+        {
+            // A run that goes on after a pause knows what was lost, and not all that was to be there.
+            let expected = candidate.records.as_ref().unwrap_or(&candidate.lost);
+            let missing = lost(Some(expected), &text("stdout"));
+            if !missing.is_empty() {
+                ran.kind = Some(Kind::LostResult.name().into());
+                (ran.signature, ran.summary) = (candidate.ran.signature.clone(), lost_summary(&missing));
+            }
+        }
+        let output = text("output");
+        runs.entry(ran.number).or_default().push((ran, output));
+    })?;
+    Ok(candidates.iter().enumerate().map(|(n, c)| (c.clone(), runs.remove(&(n as u64)).unwrap_or_default())).collect())
+}
+
+fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Found {
+    let failed: Vec<&(Ran, String)> = runs.iter().filter(|(r, _)| r.kind.is_some()).collect();
+    let same = failed.iter().filter(|(r, _)| r.signature == failed[0].0.signature).count();
+    let verdict = match same {
+        _ if runs.is_empty() => Verdict::Candidate,
+        n if n == TIMES as usize => Verdict::Confirmed,
+        0 => Verdict::NotRepeated,
+        _ => Verdict::Flaky,
+    };
+    let (ran, output) = failed.first().map_or((&candidate.ran, &candidate.output), |(r, o)| (r, o));
+    let mut found = candidate.unjudged();
+    found.verdict = verdict;
+    found.repeated = (same as u32, runs.len() as u32);
+    found.kind = ran.kind.clone().unwrap_or_else(|| "crash".into());
+    found.summary = visible(&ran.summary);
+    if found.summary.is_empty() {
+        found.summary = "it failed once".into();
+    }
+    if verdict == Verdict::NotRepeated && found.kind == "hang" {
+        let slowest = runs.iter().map(|(r, _)| r.milliseconds).max().unwrap_or(0);
+        found.summary = format!("slow, and not a hang: it ended after {slowest} ms");
+    }
+    if !ran.signature.is_empty() {
+        found.signature = ran.signature.clone();
+    }
+    found.id = id(&bench.target.spec.name, &found.signature);
+    let kind = Kind::parse(&found.kind).unwrap_or(Kind::Crash);
+    found.cwe = failure::Failure { kind, summary: found.summary.clone(), frames: Vec::new() }.cwe().into();
+    found.stack = stack(bench, output, ran);
+    found.output = start_of(output);
+    (found.milliseconds, found.memory_kb) = (ran.milliseconds, ran.kilobytes);
+    found
+}
+
+/// Look for a smaller input with the same failure, and keep it beside the first.
+pub fn minimize(
+    bench: &Bench,
+    usual_kb: u64,
+    folder: &Path,
+    found: &mut Found,
+    seconds: u64,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
+    let out = bench.out("minimize")?;
+    std::fs::copy(folder.join(&found.input), out.join("input")).map_err(|e| e.to_string())?;
+    let mut plan = bench.plan("minimize");
+    plan.set("file", "/out/input").set("signature", &found.signature).set("seconds", seconds).set("usual_kb", usual_kb);
+    plan.all("base", bench.seeds.iter().map(|s| bench.inside(&s.path)));
+    let mut same = false;
+    bench.step(&plan, &out, Duration::from_secs(seconds + 60), cancel, &mut |said| {
+        if let Said::Found(ran) = said {
+            same = ran.signature == found.signature;
+        }
+    })?;
+    if !same {
+        return Ok(false);
+    }
+    let bytes = store::read_back(&out.join("minimized"), 16 << 20)?;
+    if found.kind == "hang" {
+        // It was made smaller with a short time for each try, so it is judged once by the long one.
+        let mut still = false;
+        let again = bench.out("judge")?;
+        std::fs::write(again.join("input"), &bytes).map_err(|e| e.to_string())?;
+        bench.each(&["/out/input".into()], 1, HANG_MS, usual_kb, &again, cancel, &mut |ran| {
+            still = ran.kind.as_deref() == Some("hang");
+        })?;
+        if !still {
+            return Ok(false);
+        }
+    }
+    let name = format!("{}-small", found.input);
+    std::fs::write(folder.join(&name), &bytes).map_err(|e| e.to_string())?;
+    found.minimized = Some(name);
+    found.minimized_bytes = Some(bytes.len() as u64);
+    Ok(true)
+}
+
+/// Run one input in new processes and say how it ended.
+pub fn repeat_one(
+    bench: &Bench,
+    usual_kb: u64,
+    bytes: &[u8],
+    hang: bool,
+    lost_before: &[String],
+    times: u32,
+    cancel: &AtomicBool,
+) -> Result<Vec<(Ran, Vec<Place>, String)>, String> {
+    let out = bench.out("repeat")?;
+    std::fs::write(out.join("input"), bytes).map_err(|e| e.to_string())?;
+    let mut all = Vec::new();
+    let input_ms = if hang { HANG_MS } else { bench.limits.input_ms };
+    let step = bench.each(&["/out/input".into()], times, input_ms, usual_kb, &out, cancel, &mut |ran| {
+        let text = |ending: &str| {
+            let bytes = store::read_back(&out.join(format!("{}.{ending}", ran.kept)), 16 << 20).unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let output = text("output");
+        let mut ran = ran.clone();
+        if ran.kind.is_none() && !lost_before.is_empty() {
+            let missing = lost(Some(&lost_before.to_vec()), &text("stdout"));
+            if !missing.is_empty() {
+                (ran.kind, ran.summary) = (Some(Kind::LostResult.name().into()), lost_summary(&missing));
+            }
+        }
+        all.push((ran.clone(), stack(bench, &output, &ran), start_of(&output)));
+    })?;
+    if all.is_empty() {
+        return Err(format!("the input was not run: {}", step.error.unwrap_or(step.output)));
+    }
+    Ok(all)
+}

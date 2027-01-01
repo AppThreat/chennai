@@ -132,7 +132,7 @@ pub(super) fn container_args(s: &Sandbox) -> Vec<String> {
 
 /// A container runtime that answers.
 #[derive(Debug, Clone)]
-pub(crate) struct Runtime {
+pub struct Runtime {
     pub(crate) program: PathBuf,
     pub(crate) podman: bool,
 }

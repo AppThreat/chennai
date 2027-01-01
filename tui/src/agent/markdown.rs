@@ -298,6 +298,9 @@ pub fn reproduction_words(f: &Finding) -> &'static str {
         Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Access) => {
             "reproduced in a sandbox, by an access proof"
         }
+        Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Input) => {
+            "reproduced in a sandbox, by an input that makes the program fail"
+        }
         Some(ReproductionState::Reproduced) => "reproduced in a sandbox",
         Some(ReproductionState::NotReproduced) => {
             "not reproduced (the test did not show it, which does not rule it out)"

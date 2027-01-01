@@ -137,6 +137,8 @@ pub enum ReproductionMethod {
     Bypass,
     /// A caller got what the access check is there to keep from them.
     Access,
+    /// An input made the program fail in new processes, as a fuzz run tries it.
+    Input,
 }
 
 impl ReproductionMethod {
@@ -145,6 +147,7 @@ impl ReproductionMethod {
             ReproductionMethod::Marker => "a marker test",
             ReproductionMethod::Bypass => "a bypass of a check",
             ReproductionMethod::Access => "an access proof",
+            ReproductionMethod::Input => "an input that makes the program fail",
         }
     }
 }

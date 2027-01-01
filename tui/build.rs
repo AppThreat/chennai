@@ -29,6 +29,7 @@ const PLUGIN: [&str; 14] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     embed_plugin();
+    embed_fuzz_runner();
     if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {
         return;
     }
@@ -64,4 +65,23 @@ fn collect(root: &Path, name: &str, files: &mut Vec<String>) {
     } else if [".md", ".json", ".mjs"].iter().any(|ending| name.ends_with(ending)) {
         files.push(name.to_string());
     }
+}
+
+/// The helper of `chennai fuzz`, which ci/fuzz-runner.sh builds. Without it chennai builds as well, and
+/// `chennai fuzz run` says what is missing.
+fn embed_fuzz_runner() {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let dist = std::path::absolute(root.join("../fuzz-runner/dist")).unwrap();
+    // A name that is not there would have this run for every build.
+    if dist.is_dir() {
+        println!("cargo:rerun-if-changed={}", dist.display());
+    }
+    let mut text = String::new();
+    for processor in ["x86_64", "aarch64"] {
+        let file = dist.join(format!("chennai-fuzz-runner-{processor}"));
+        let value = if file.is_file() { format!("Some(include_bytes!({:?}))", file.to_str().unwrap()) } else { "None".into() };
+        writeln!(text, "const RUNNER_{}: Option<&[u8]> = {value};", processor.to_uppercase()).unwrap();
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("fuzz_runner.rs");
+    std::fs::write(out, text).unwrap();
 }

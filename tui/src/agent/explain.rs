@@ -290,6 +290,11 @@ pub(crate) fn explanation_from(finding: &Finding, sources: &mut Sources, how: &s
     out.push(Kind::Summary, 0, format!("{class}severity {:?}, confidence {:?}", f.severity, f.confidence));
     if crate::findings::found_by_audit(f) {
         out.push(Kind::Summary, 0, "An audit found this. The rules do not report it.");
+    } else if crate::findings::found_by(f) == Some("fuzz") {
+        out.push(Kind::Summary, 0, "A fuzz run found this: an input makes the code fail each time.");
+        if let Some(command) = f.reproduction.as_ref().and_then(|r| r.command.as_deref()) {
+            out.push(Kind::Summary, 0, format!("To repeat it: {command}"));
+        }
     }
     out.blank();
 

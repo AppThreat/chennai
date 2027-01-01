@@ -1,0 +1,267 @@
+//! What every interface says about targets, runs and results, in one place so that they agree.
+
+use super::{Found, NOT_ALLOWED, Run, State, Verdict, store};
+use super::targets::Target;
+use crate::agent::finding::Severity;
+use crate::agent::markdown::visible;
+use std::fmt::Write;
+use std::path::Path;
+
+/// The sentence that stands under every list of results.
+pub const NOT_SAFE: &str = "A fuzz run shows defects and never that there are none.";
+
+pub fn state(state: State) -> &'static str {
+    match state {
+        State::Building => "building",
+        State::Checking => "checking valid files",
+        State::Running => "running",
+        State::Judging => "judging failures",
+        State::Paused => "paused",
+        State::Done => "done",
+        State::Stopped => "stopped",
+        State::Failed => "failed",
+    }
+}
+
+pub fn verdict(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Confirmed => "confirmed",
+        Verdict::Flaky => "flaky",
+        Verdict::NotRepeated => "not repeated",
+        Verdict::Candidate => "not judged",
+    }
+}
+
+pub fn kind(kind: &str) -> &'static str {
+    match kind {
+        "panic" => "panic",
+        "sanitizer" => "sanitizer report",
+        "hang" => "hang",
+        "memory" => "memory out of proportion",
+        "check" => "failed check",
+        "lost_result" => "records lost without an error",
+        "difference" => "different results",
+        _ => "crash",
+    }
+}
+
+/// What an attacker gets from it, without more than was shown.
+pub fn effect(found: &Found) -> &'static str {
+    match found.kind.as_str() {
+        "sanitizer" | "crash" if found.corrupts_memory() => {
+            "Memory is written or used where it must not be. What an attacker can make of that was not tested."
+        }
+        "sanitizer" if found.cwe == "CWE-125" => "Memory is read outside of its bounds, which can end the program or show what is there.",
+        "sanitizer" | "crash" | "panic" | "check" => "The program ends, or the thread that reads the input does.",
+        "hang" => "The program keeps a processor busy and does not come back.",
+        "memory" => "A small input takes so much memory that the program, or others beside it, can be ended.",
+        "lost_result" => "Whoever relies on the result does not learn that it is incomplete.",
+        _ => "Two readers of the same input come to different results, so a check in one says nothing about the other.",
+    }
+}
+
+/// High is kept for memory that is corrupted by input of others. A fuzz run never shows more.
+pub fn severity(found: &Found, untrusted: bool) -> Severity {
+    match found.kind.as_str() {
+        _ if found.corrupts_memory() && untrusted => Severity::High,
+        "lost_result" | "difference" | "check" => Severity::Low,
+        _ => Severity::Medium,
+    }
+}
+
+/// A title for a list: the kind and the place.
+pub fn title(run: &Run, found: &Found) -> String {
+    let place = found.place().map(|p| p.function.rsplit('/').next().unwrap_or(&p.function).to_string()).filter(|f| !f.is_empty());
+    let name = Some(run.function.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| run.target.clone());
+    let place = place.unwrap_or(name);
+    let what = match found.kind.as_str() {
+        "panic" => "Panic",
+        "sanitizer" if found.corrupts_memory() => "Memory corruption",
+        "sanitizer" => "Memory or arithmetic error",
+        "hang" => "Hang",
+        "memory" => "Memory out of proportion to the input",
+        "check" => "Failed check",
+        "lost_result" => "Records lost without an error",
+        "difference" => "Different results",
+        _ => "Crash",
+    };
+    format!("{what} in {place} on a damaged input")
+}
+
+pub fn where_is(found: &Found) -> String {
+    found.place().map_or_else(String::new, |p| {
+        let line = p.line.map_or(String::new(), |l| format!(":{l}"));
+        let of = p.package.as_ref().map_or(String::new(), |package| format!(" of {package}"));
+        format!("{}{line}{of}", p.file)
+    })
+}
+
+/// The command that shows the failure again.
+pub fn repeat_command(found: &Found) -> String {
+    format!("chennai fuzz repeat {} --allow-fuzz", found.id)
+}
+
+pub fn count(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, c) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A number with its word, such as `1 valid file` and `3 valid files`.
+pub fn many(number: u64, one: &str) -> String {
+    format!("{} {one}{}", count(number), if number == 1 { "" } else { "s" })
+}
+
+pub fn time(seconds: u64) -> String {
+    if seconds < 60 { format!("{seconds} s") } else { format!("{} min {:02} s", seconds / 60, seconds % 60) }
+}
+
+/// How much was tried, and what was not. It is part of every report, whatever was found.
+pub fn coverage(run: &Run) -> Vec<String> {
+    let mut out = Vec::new();
+    let native = run.native.as_ref();
+    out.push(format!(
+        "{} inputs in {} of {}, with seed {}.",
+        count(run.executions),
+        time(run.seconds.saturating_sub(native.map_or(0, |n| n.seconds))),
+        time(run.budget),
+        run.seed
+    ));
+    if let Some(native) = native {
+        let coverage = native.coverage.as_ref().map_or(String::new(), |c| format!(": {c}"));
+        out.push(format!(
+            "{} ran {} more inputs in {}{coverage}. They do not come back with the seed, but those that fail are kept.",
+            native.name,
+            count(native.executions),
+            time(native.seconds)
+        ));
+    }
+    let controls = run.cases.iter().filter(|c| c.control).count();
+    let wrong: Vec<&str> = run.cases.iter().filter(|c| c.control && c.failed.is_some()).map(|c| c.name.as_str()).collect();
+    if !wrong.is_empty() {
+        out.push(format!("{} of {controls} valid files were not read, such as {}, so this target is not covered.", wrong.len(), visible(wrong[0])));
+    } else if controls > 0 {
+        out.push(format!("Valid files that were read: {controls}. Cases that were tried: {}.", run.cases.len() - controls));
+    }
+    if run.unstable > 0 {
+        out.push(format!("{} failures happened only for several inputs together and were not kept.", run.unstable));
+    }
+    out.extend(run.notes.iter().map(|n| format!("{}.", capital(n).trim_end_matches('.'))));
+    out
+}
+
+pub fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + chars.as_str())
+}
+
+/// The outcome in one line.
+pub fn summary(run: &Run) -> String {
+    let confirmed = run.confirmed().count();
+    let more = run.results.iter().filter(|r| r.verdict == Verdict::Flaky).count();
+    let flaky = if more > 0 { format!(", {more} flaky") } else { String::new() };
+    match run.state {
+        State::Done | State::Stopped if !run.covered() => "not covered".into(),
+        State::Done | State::Stopped if confirmed + more == 0 => "no failure found".into(),
+        State::Done | State::Stopped => format!("{confirmed} confirmed{flaky}"),
+        State::Paused => format!("paused after {}", time(run.seconds)),
+        State::Failed => "failed".into(),
+        other => state(other).into(),
+    }
+}
+
+/// How far a run is, in percent of its time.
+pub fn percent(run: &Run) -> u8 {
+    match run.state {
+        State::Building | State::Checking => 0,
+        State::Judging | State::Done => 100,
+        _ => (run.seconds * 100 / run.budget.max(1)).min(99) as u8,
+    }
+}
+
+/// One result, as the command line and the interfaces show it.
+pub fn result(project: &Path, run: &Run, found: &Found) -> String {
+    let mut out = String::new();
+    let mut line = |text: &str| {
+        out.push_str(text);
+        out.push('\n');
+    };
+    line(&format!("{}  {} ({})", found.id, title(run, found), verdict(found.verdict)));
+    line(&format!("  {}: {}", kind(&found.kind), found.summary));
+    let place = where_is(found);
+    if !place.is_empty() {
+        line(&format!("  at {place}"));
+    }
+    line(&format!("  {} {}", found.cwe, effect(found)));
+    let (again, times) = found.repeated;
+    line(&format!("  {again} of {times} new processes failed in this way, after {} ms with {} MB.", found.milliseconds, found.memory_kb / 1024));
+    line(&format!("  From {}.", found.origin));
+    let folder = store::run_folder(project, &run.target, &run.id);
+    let input = folder.join(found.best());
+    let size = match found.minimized_bytes {
+        Some(small) if small < found.bytes => format!("{small} bytes, made smaller from {}", found.bytes),
+        _ => format!("{} bytes", found.bytes),
+    };
+    line(&format!("  Input: {} ({size})", input.strip_prefix(project).unwrap_or(&input).display()));
+    if let Some(package) = found.package() {
+        line(&format!("  The defect is in {package}, which is not part of this project. {}", dependency(package)));
+    }
+    line(&format!("  Again: {}", repeat_command(found)));
+    out
+}
+
+/// What to do about a defect of a package. chennai sends nothing.
+pub fn dependency(package: &str) -> String {
+    format!(
+        "Tell its maintainers in private first: look for SECURITY.md or \"Report a vulnerability\" in the repository of {package}, and give them the \
+         small input and the stack. chennai sends nothing."
+    )
+}
+
+/// A run with all of its results.
+pub fn run(project: &Path, run: &Run) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{} ({}): {}", run.target, run.id, summary(run));
+    if !run.ended_by.is_empty() {
+        let _ = writeln!(out, "  {}.", capital(visible(&run.ended_by).trim_end_matches('.')));
+    }
+    for line in coverage(run) {
+        let _ = writeln!(out, "  {}", visible(&line));
+    }
+    for case in run.cases.iter().filter(|c| c.failed.is_some()) {
+        let what = if case.control { "valid file" } else { "case" };
+        let _ = writeln!(out, "  The {what} {}: {}", visible(&case.name), case.failed.as_deref().unwrap_or_default());
+    }
+    for found in &run.results {
+        let _ = write!(out, "\n{}", result(project, run, found));
+    }
+    if run.state == State::Paused {
+        let _ = writeln!(out, "\nGo on with: chennai fuzz resume {} --allow-fuzz", run.id);
+    }
+    let _ = writeln!(out, "\n{NOT_SAFE}");
+    out
+}
+
+/// One target of a list.
+pub fn target(target: &Target) -> String {
+    let ready = if target.ready { "ready" } else { "no harness" };
+    let line = target.line.map_or(String::new(), |l| format!(":{l}"));
+    let mut out = format!("{}  {} {}{line} ({}, {ready})\n", target.name, target.function, target.file, target.language.name());
+    let _ = writeln!(out, "  {}.", capital(&target.why.join("; ")));
+    match (&target.untrusted, &target.cannot) {
+        (_, Some(why)) => drop(writeln!(out, "  {}.", capital(why))),
+        (Some(how), _) => drop(writeln!(out, "  Untrusted input: {how}.")),
+        (None, _) => drop(writeln!(out, "  Untrusted input: not known.")),
+    }
+    visible(&out)
+}
+
+pub fn not_allowed() -> &'static str {
+    NOT_ALLOWED
+}

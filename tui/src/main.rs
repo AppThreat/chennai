@@ -227,6 +227,7 @@ fn report_to(file: &Path, args: &Args) -> Result<(), Box<dyn std::error::Error>>
         Some(CliCommand::Scan { .. }) => "scan",
         Some(CliCommand::Audit { .. }) => "audit",
         Some(CliCommand::Patch { .. }) => "patch",
+        Some(CliCommand::Fuzz { .. }) => "fuzz",
         Some(CliCommand::Review { .. }) => "review",
         Some(CliCommand::MakeBom { .. }) => "bom",
         None if args.ask.is_some() => "question",

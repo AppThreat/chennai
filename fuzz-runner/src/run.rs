@@ -24,7 +24,7 @@ const BATCH: Duration = Duration::from_millis(250);
 const SHORT: Duration = Duration::from_millis(400);
 const KEPT_STDOUT: usize = 8 << 20;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Plan {
     mode: String,
     command: Vec<String>,
@@ -58,8 +58,8 @@ struct Plan {
     keep_stdout: bool,
     /// The signal that makes the program say where it is when it runs too long.
     ask: i32,
-    /// The corpus file of `go test` holds a string.
-    go_text: bool,
+    /// The type of the value in a corpus file of `go test`. Empty when the inputs are such files.
+    go_type: String,
 }
 
 pub fn escaped(text: &str) -> String {
@@ -88,7 +88,7 @@ fn read_plan(path: &str) -> Result<Plan, String> {
             "directory" => plan.directory = Some(value.into()),
             "inputs" => plan.inputs = value.into(),
             "ending" => plan.ending = value.into(),
-            "go" => (plan.go, plan.go_text) = (true, value == "string"),
+            "go" => (plan.go, plan.go_type) = (true, value.into()),
             "ask" => plan.ask = number()? as i32,
             "out" => plan.out = value.into(),
             "base" => plan.bases.push(value.into()),
@@ -281,7 +281,7 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
         }
         if start.elapsed() > limit {
             timed_out = true;
-        } else if looked.elapsed() > Duration::from_millis(40) {
+        } else if looked.elapsed() > Duration::from_millis(15) {
             looked = Instant::now();
             too_large = plan.most_kb > 0 && held_kb(pid) > plan.most_kb;
         }
@@ -351,6 +351,10 @@ impl Plan {
             return Some(memory(ran));
         }
         let failed = failure::read(&ran.output, ran.ended);
+        // The system ends what takes all memory of the container before its size was looked at.
+        if ran.ended.signal == Some(libc::SIGKILL) && self.memory_kb > 0 && more > most {
+            return Some(memory(ran));
+        }
         if failed.is_none() && self.memory_kb > 0 && more > most {
             return Some(memory(ran));
         }
@@ -368,7 +372,7 @@ impl Plan {
     /// Put `bytes` where the program finds them, as input `name`.
     fn place(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
         let path = self.inputs.join(format!("{name}{}", self.ending));
-        let written = if self.go { fs::write(&path, go_corpus(bytes, self.go_text)) } else { fs::write(&path, bytes) };
+        let written = if self.go && !self.go_type.is_empty() { fs::write(&path, go_corpus(bytes, &self.go_type)) } else { fs::write(&path, bytes) };
         written.map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }
@@ -409,9 +413,9 @@ fn difference(one: &Ran, other: &Ran) -> Failure {
     Failure { kind: Kind::Difference, summary, frames: Vec::new() }
 }
 
-/// The file format of a corpus of `go test` with one value of bytes, or one string.
-fn go_corpus(bytes: &[u8], text: bool) -> String {
-    let mut out = format!("go test fuzz v1\n{}(\"", if text { "string" } else { "[]byte" });
+/// The file format of a corpus of `go test` with one value of the type `kind`.
+fn go_corpus(bytes: &[u8], kind: &str) -> String {
+    let mut out = format!("go test fuzz v1\n{kind}(\"");
     for b in bytes {
         match b {
             b'"' => out.push_str("\\\""),
@@ -471,12 +475,25 @@ fn bases(plan: &Plan) -> Result<Vec<Base>, String> {
     plan.bases.iter().map(read).collect()
 }
 
+/// Which of `files` the program read when it ended, if it says so: `Running: <file>`, as libFuzzer
+/// does, or `=== RUN   <test>/<name>`, as `go test -v` does.
+fn reading(output: &str, files: &[PathBuf]) -> Option<usize> {
+    let named = |mark: &str| Some(output[output.rfind(mark)? + mark.len()..].lines().next()?.trim().to_string());
+    if let Some(path) = named("Running: ") {
+        return files.iter().position(|f| f.to_str() == Some(path.as_str()));
+    }
+    let test = named("=== RUN   ")?;
+    let name = test.rsplit('/').next()?;
+    files.iter().position(|f| f.file_name().and_then(|n| n.to_str()) == Some(name))
+}
+
 /// Change the valid inputs until the time or the number of inputs is used up.
 fn many(plan: &Plan) -> Result<(), String> {
     let bases = bases(plan)?;
     if bases.is_empty() {
         return Err("there is no valid input to start from".into());
     }
+    let mut quick = plan.clone();
     let start = Instant::now();
     let mut said = Instant::now();
     let mut known: HashMap<String, usize> = HashMap::new();
@@ -506,7 +523,10 @@ fn many(plan: &Plan) -> Result<(), String> {
         // Where one hang is known, waiting as long for each further one would take most of the time.
         let hangs = counts.get(Kind::Hang.name()).copied().unwrap_or(0);
         let limit = if hangs < SAME as u64 { plan.limit() } else { plan.limit().min(SHORT.max(plan.limit() / 5)) };
-        let ran = run(plan, &plan.command, &files, limit)?;
+        // The same holds for filling the memory of the container again and again.
+        let filled = counts.get(Kind::Memory.name()).copied().unwrap_or(0) >= SAME as u64;
+        let enough = plan.memory_kb.max(largest.saturating_mul(plan.memory_ratio) / 1024) + plan.usual_kb;
+        let ran = run(if filled && enough < plan.most_kb { quick.most_kb = enough; &quick } else { plan }, &plan.command, &files, limit)?;
         let mut failure = plan.judge(&ran, largest);
         if failure.is_none() && !plan.other.is_empty() {
             let other = run(plan, &plan.other, &files, plan.limit())?;
@@ -519,10 +539,7 @@ fn many(plan: &Plan) -> Result<(), String> {
         if let Some(whole) = &failure {
             // A program that says which input it reads has one suspect. Those before it were read, and
             // those after it get their turn in the next batch.
-            let last = ran.output.rfind("Running: ").and_then(|at| {
-                let named = ran.output[at + 9..].lines().next()?;
-                files.iter().position(|f| f.to_str() == Some(named.trim()))
-            });
+            let last = reading(&ran.output, &files);
             tried = last.map_or(count, |n| n + 1);
             let signature = plan.signature(whole);
             if last.is_some() && known.get(&signature).is_some_and(|seen| *seen >= SAME) {

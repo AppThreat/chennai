@@ -48,6 +48,8 @@ tar = "0.4"
 flate2 = "1"
 clap_complete = "4"
 clap_mangen = "0.2"
+# Reads what a program under test prints, as the helper in the container does.
+chennai-fuzz-runner = { path = "../fuzz-runner" }
 
 # Job objects, which end what chennai started when it ends, and the identity of a file, which the
 # removal of a session needs. ctrlc brings the crate in already.
