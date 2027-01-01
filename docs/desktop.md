@@ -305,6 +305,14 @@ then nothing leaves your machine except what the model reads.
 
 ![A review of a pull request with its remarks in the change](images/desktop-review.png)
 
+#### Fuzzing
+
+"Fuzz" on the workflows page, or `f`, shows the targets, runs and results of [fuzzing](fuzzing.md). The buttons write a
+harness, run a target, pause or stop a run and go on with it, repeat an input and make it smaller. Before code of the
+project is executed the window says what will run and where, and asks. "Show the code" opens the place in Files.
+
+![A confirmed result of a fuzz run with its input, stack and output](images/desktop-fuzz.png)
+
 ### Notifications
 
 While the window is not in front, the system is told when a workflow ends as done, partial or failed, when the agent has

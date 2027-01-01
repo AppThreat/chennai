@@ -1,0 +1,144 @@
+# Fuzzing
+
+`chennai fuzz` runs code of a project on many damaged inputs and reports what fails: crashes, panics, memory errors, endless loops, memory out of proportion and records that get lost. It is meant for code that reads files, packets or other input from outside. [Lesson 9](lessons/fuzz-a-reader.md) does it once on a small sample.
+
+A scan reads code. Fuzzing executes it, so it is off until you allow it with `--allow-fuzz`, each time. No file of the project, setting, environment variable or agent can allow it for you.
+
+## What you need
+
+- docker or podman on Linux or macOS. Without one of them nothing runs, and chennai never runs the code outside of a container instead.
+- an image with the compiler: `golang`, `rust` or `gcc`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
+- the packages that the project needs in the caches of Go or Cargo on your machine, or in its `vendor` folder, because the container has no network.
+
+The container image of chennai has no docker in it, so fuzzing does not work from there.
+
+## The commands
+
+```bash
+chennai fuzz targets                          # what is worth fuzzing, and why
+chennai fuzz prepare parse-header             # write a harness, valid files and cases
+chennai fuzz run parse-header --allow-fuzz    # fuzz for 5 minutes
+chennai fuzz show                             # the latest run, or a run or result by its name
+chennai fuzz repeat fuzz-1a2b3c4d --allow-fuzz
+```
+
+| Command | What it does | Runs code of the project |
+| --- | --- | --- |
+| `targets [PATH]` | Lists functions that read input, the best first, each with the reason and whether untrusted input reaches it. `--since REV` looks only at changed files, `--no-analysis` leaves out where input comes from, and `--all` shows the long list | no |
+| `prepare TARGET` | Writes the target, described below | no |
+| `run [TARGET]` | Fuzzes it | with `--allow-fuzz` |
+| `resume [RUN]` | Goes on with a run that was paused or broken off. `--more-time SECONDS` adds time | with `--allow-fuzz` |
+| `repeat RESULT` or a file | Tries one input again in new processes. The status is 1 while it fails | with `--allow-fuzz` |
+| `minimize RESULT` | Looks for a smaller input that fails in the same way | with `--allow-fuzz` |
+| `list`, `show [NAME]` | Show runs and results | no |
+| `pause`, `stop` | End a run that goes on elsewhere: `pause` saves it for `resume`, `stop` judges what it has | no |
+
+All of them take `--path` or the project folder, and `--json`. The exit status is 0 when the run completed, 1 when `--fail-on SEVERITY` applies, 2 when it was not allowed, could not be isolated or had nothing that could be tested, and 130 when it was interrupted.
+
+## What can be fuzzed
+
+| Language | What runs |
+| --- | --- |
+| Go | Functions, `go test -fuzz` tests of the project |
+| Rust | Functions, `cargo fuzz` targets of the project |
+| C and C++ | Functions, `LLVMFuzzerTestOneInput` of the project, with the address and undefined behaviour sanitizers |
+| any other | A program that reads a file: `prepare NAME --program "build/tool --check {file}"`, with `--build` for the commands that make it |
+
+Fuzz tests for Jazzer, Atheris and Jazzer.js are listed and not run. Programs without their source, network protocols, Windows containers and Cargo dependencies from Git are not supported.
+
+Only code on your machine can be a target, never an address or a running service.
+
+## Preparing a target
+
+`prepare` uses a fuzz test of the project when there is one. Otherwise, with the key of a model, the model reads the code and writes the target. Without a key, or with `--template`, chennai fills in a template, which fits functions that take bytes, text, a stream or a path. Your coding agent can write one with [its own model](#from-your-coding-agent). The fuzzing itself never calls a model.
+
+A target is a folder in `.chen/fuzz`. Read it, and change it where you know better:
+
+| File | What it is |
+| --- | --- |
+| `target.toml` | What is tested, how it is built and run, limits, and the list of cases |
+| `harness/` | The program that gives an input to your code |
+| `seeds/` | Valid files to start from. `seed_directory` in `target.toml` names a folder of the project instead |
+| `cases/` | One file for each suspected defect, and valid ones to compare with |
+
+Good valid files matter more than time: give one for each version and variant of the format. A target can also have a generator that makes them.
+
+Before chennai runs a harness that a model wrote, or that changed since you last agreed, it lists the files and asks. `--accept-harness` answers yes for a run without a terminal, so read them first. To share a target with others, move its folder to `.chennai/fuzz/` and commit it. chennai never adds anything to your repository itself.
+
+## What a run does
+
+1. It copies the source and builds the harness in the container.
+2. It reads the valid files. When one of them is not read, the target counts as not covered, because such a run says nothing.
+3. It tries the cases and the inputs that failed in earlier runs.
+4. It changes inputs until the time is up, first with chennai's own changes and then with the fuzzer of Go or libFuzzer where there is one. `--seed N` repeats chennai's own changes exactly, and `--no-native` leaves the other fuzzer out.
+5. It tries each failure three times in new processes, puts those at the same place together and makes the input smaller.
+
+A failure is `confirmed` when all three processes failed in the same way, `flaky` when some did and `not repeated` when none did. Only a confirmed one becomes a finding.
+
+Ctrl-C, `pause` and a crash of the machine leave a run that `resume` continues.
+
+## Limits
+
+| What | Default | Option |
+| --- | --- | --- |
+| Time for inputs | 300 seconds | `--time` |
+| Time for one input | 2 seconds, and a hang is confirmed with 10 | `--input-timeout` |
+| Memory of the container | 2048 MB | `--memory` |
+| Copy of the source and build | 1024 MB | `--disk` |
+| Inputs that are kept | 256 MB for a target | |
+
+The container has 2 processors and 256 processes. A run does not start, or ends, when less than 5 GB of disk is free. Building and judging come on top of `--time`.
+
+Memory is reported when one input takes more than 256 MB and more than a thousand times its own size.
+
+## The container
+
+The code runs without a network, without your environment variables and credentials, without Linux capabilities, as your user and not as root, on a read-only file system. It sees a copy of the source and a work folder, which is all it can write. chennai reads the files that it writes without following links and with a size limit. What the program prints is treated as data, on the screen and in prompts. [The sandbox](sandbox.md#what-is-never-wrapped) says more.
+
+A container shares the kernel of the machine, or of the virtual machine of docker on macOS. Use a separate machine for code that you believe to be hostile.
+
+## Reading a result
+
+```
+fuzz-821821a9  Panic in labels.Parse on a damaged input (confirmed)
+  panic: runtime error: index out of range [17] with length 17
+  at labels.go:29
+  CWE-129 The program ends, or the thread that reads the input does.
+  3 of 3 new processes failed in this way, after 2 ms with 2 MB.
+```
+
+`proven` on such a finding means that the program fails on this input. It does not say who can send the input, which you have to judge: a command line tool that stops on a file of its own user has a defect, and a service that one upload ends has a weakness. The severity is medium unless memory was corrupted by input that is known to be untrusted, which is high. chennai does not claim that code can be executed.
+
+**A run that finds nothing does not show that the code is safe.** It says how many inputs were tried in what time, and which targets were not reached. Look at those numbers before you rely on it.
+
+Results are findings like all others. `chennai triage` decides about them, a baseline leaves them out, and `--reports-dir DIR --export sarif,html,vdr` writes them to files with the input and the command to repeat it.
+
+A defect in a package is for its maintainers. Look for `SECURITY.md` or the private report form of its repository. chennai sends nothing.
+
+## Fixing
+
+```bash
+chennai patch fuzz-821821a9 . --allow-fuzz
+```
+
+Each patch is tried in the container with the small input, with all earlier inputs and in a new run of a minute. It brings a small regression test in the style of the project, which has to fail without the patch and pass with it. The patch is [written to a file](audit.md#patches) and nothing in the project changes.
+
+## In the interfaces
+
+`:fuzz` or Ctrl+T `f` opens the page in [the terminal](terminal.md#fuzzing), and "Fuzz" on the workflows page in [the desktop interface](desktop.md#fuzzing). Both show the same targets, runs and results as the command line, and ask before code runs.
+
+## From your coding agent
+
+```bash
+chennai setup agents --allow-analysis --allow-fuzz
+```
+
+The agent can then write targets with its own model and run them, in the same container. `--allow-fuzz` here is your consent for the harnesses that it writes, because there is no one to ask. Without the option it can only list targets and read results. Then ask, for example: "Fuzz the code that reads uploaded files."
+
+## In CI
+
+The [GitHub Action](lessons/review-a-change.md#in-a-pull-request) has the input `fuzz`. It runs the targets that are in the repository, either fuzz tests or folders in `.chennai/fuzz`, for two minutes together, and in a pull request only those whose code changed.
+
+## Cleaning up
+
+`chennai session clear` removes builds and kept inputs, and `archive` and `delete` also results. A harness that you changed stays. [Project files](project-files.md#cleaning-up-chennai-session) has the whole table. Images are yours: `docker image ls` shows them.

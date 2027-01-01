@@ -14,6 +14,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [6. What a dependency does](lessons/dependencies.md) | The SBOM, uses of packages and project facts |
 | [7. The desktop interface](lessons/desktop.md) | Build it, open a project and decide about findings |
 | [8. Let a model look for more](lessons/audit.md) | Audit, checks, budget and patch |
+| [9. Fuzz code that reads files](lessons/fuzz-a-reader.md) | Targets, a harness, results and checking a fix |
 
 ## Guides
 
@@ -28,6 +29,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Reviewing](review.md) | Pull requests, commits and branches: remarks on lines and columns, and posting them on GitHub |
 | [Triage](triage.md) | Decisions, baselines and SARIF suppressions |
 | [Audits](audit.md) | Audits with a model, orchestration, the refuter and reproducer, patches |
+| [Fuzzing](fuzzing.md) | Run code that reads input on damaged files, in a container, and judge what fails |
 | [Your coding agent](agents.md) | Connect Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode or ZCode, and what to ask |
 | [What chennai remembers](memory.md) | Facts about a project, in files or in git notes, and sharing them with others |
 | [The agent](agent.md) | Slash commands, tools, `:tool`, MCP, prompts, offline use |

@@ -45,6 +45,10 @@ as a record in its report. `matched` means that a rule of chennai fits the code 
 by a pattern or by a name, such as `password`: it is never written as proven, verified or reachable. `refuted`, `mismatch`,
 `error` and `not_assessed` are described in [findings and their proofs](audit.md#findings-and-their-proofs).
 
+A result of [fuzzing](fuzzing.md#reading-a-result) has the origin `fuzz` and a proof of the kind `execution`. Its `proven`
+means that the program failed on one input in three new processes, and not that an attacker can send that input. Both
+values were added to `chennai.audit.v2` and the fingerprints did not change.
+
 `matched` is a value that was added to `chennai.audit.v2`, in the `state` of a proof and of another sink and in
 `totals.by_state`. A program that reads the document has to accept it. A `report.json` or recorded finding of
 an earlier chennai, which called such a match `proven`, is read as `matched`. Its fingerprint stays, so

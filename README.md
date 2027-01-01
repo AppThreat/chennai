@@ -95,6 +95,7 @@ More about it is in [the desktop interface](docs/desktop.md).
 | ask where input goes | [Follow input through the code](docs/lessons/follow-input.md) |
 | find out what a dependency does | [Dependencies](docs/lessons/dependencies.md) |
 | let a model look for more, and patch | [Audit and patch](docs/lessons/audit.md) |
+| fuzz code that reads files | [Fuzz a reader](docs/lessons/fuzz-a-reader.md) |
 | use a window | [The desktop interface](docs/lessons/desktop.md) |
 | review code from Claude Code, Kiro, OpenCode and others | [Use chennai from your coding agent](docs/agents.md) |
 | run analyzers in a sandbox | [The sandbox](docs/sandbox.md) |
@@ -166,6 +167,7 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 <summary>Needed only sometimes: audits, patches, exports, MCP, sandbox, clean-up, configuration</summary>
 
 - [`chennai audit`](docs/audit.md) and [`chennai patch`](docs/audit.md#patches) use a model.
+- [`chennai fuzz`](docs/fuzzing.md) runs Go, Rust, C and C++ code on damaged inputs, in a container without a network, when you allow it.
 - [`chennai review`](docs/review.md) reviews a pull request, a commit or a branch, and posts short comments on lines and columns when you ask for it.
 - [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
 - [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.

@@ -144,6 +144,9 @@ own findings with them.
 | `baseline` | | A file of known findings |
 | `rules` | | A file with rules of your own |
 | `upload` | `true` | Send the findings to code scanning |
+| `fuzz` | `false` | Also [fuzz](../fuzzing.md) the targets that are in the repository. This executes code of the project |
+| `fuzz-seconds` | `120` | The seconds of inputs for all fuzz targets together |
+| `fuzz-image` | | The image to build and fuzz in, instead of an official one for the language |
 | `version` | `2` | The version of chennai to install |
 | `executable` | | Use this chennai, and install nothing |
 

@@ -109,6 +109,7 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--sandbox MODE` | `off` | Run analyzers and other programs in a [sandbox](sandbox.md): `off`, `auto` or `require` |
 | `--export LIST` | none | In runs without the interface, also write `html`, `sarif`, `vdr` or `advisory` files |
 | `--min-severity LEVEL` | none | Leave lower severities out of the Markdown reports and exports |
+| `--allow-fuzz` | off | Let the agent write fuzz targets and [run them](fuzzing.md) in containers. This executes code of the project, and no setting or variable can turn it on |
 | `--no-conversations` | off | Do not keep questions and answers below `.chen` |
 | `--debug` | off | Log tool calls to `.chen/chennai-debug-logs/` |
 
@@ -127,6 +128,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `--provider`, `--model`, `--api-key`, `--base-url`, `--effort`, `--no-thinking` | The model, as for `chennai` |
 | `--orchestrate`, `--role-model`, `--role-effort`, `--max-subagents`, `--turn-budget`, `--token-budget` | Orchestration, as for `chennai` |
 | `--min-severity`, `--export` | Reports and exports, as for `chennai` |
+| `--allow-fuzz` | As for `chennai`. The page Fuzz asks by itself and does not need it |
 | `--theme NAME` | `light`, `dark`, `system`, `ghostty` or the name of a theme. It is remembered in `gui.json`. Without it, what was chosen in the window counts, then `theme` of config.toml |
 | `--terminal NAME` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)) |
 
@@ -141,6 +143,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai scan`, `doctor`, `analyze`, `surface`, `explain`, `test-rules` | [Scanning](scan.md) |
 | `chennai triage` | [Triage](triage.md) |
 | `chennai audit`, `patch`, `threat-model` | [Audits](audit.md) |
+| `chennai fuzz` | [Fuzzing](fuzzing.md) |
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
 | `chennai memory` | [What chennai remembers](memory.md) |
