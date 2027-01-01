@@ -6,6 +6,7 @@ use super::targets::Target;
 use super::templates::{self, Files};
 use crate::agent::budget::Limits;
 use crate::agent::orchestrator::{Isolated, run_subagent_with};
+use crate::agent::record::StageStatus;
 use crate::agent::review::dispatch_read_only;
 use crate::agent::{AgentCtx, ToolExecResult, fence, parse_frontmatter, tools};
 use crate::shared::places;
@@ -391,7 +392,13 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
         }),
     );
     outcome.ok_or_else(|| {
-        let why = result.error.unwrap_or_else(|| crate::agent::markdown::clip(&result.summary, 400));
+        let why = result.error.unwrap_or_else(|| match result.status {
+            StageStatus::Truncated => format!(
+                "its turns or its answer came to an end first, after {reads} calls that read and {} weighted tokens. Try again with less --effort, or with another model",
+                result.used
+            ),
+            _ => crate::agent::markdown::clip(&result.summary, 400),
+        });
         format!("the model wrote no harness: {}", crate::agent::markdown::visible(&why))
     })
 }

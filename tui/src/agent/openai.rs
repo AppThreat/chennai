@@ -11,6 +11,7 @@ use super::provider::{
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Parse a `Retry-After` header (delta-seconds form) into a duration.
@@ -31,6 +32,8 @@ pub struct OpenAIProvider {
     model: String,
     base_url: String,
     settings: ModelSettings,
+    /// Set when the endpoint refused `reasoning_effort`, which not every model takes.
+    without_effort: AtomicBool,
 }
 
 impl OpenAIProvider {
@@ -38,7 +41,7 @@ impl OpenAIProvider {
         let base_url = base_url.unwrap_or_else(|| "https://api.openai.com".into());
         let base_url = normalize_base_url(&base_url);
         let settings = ModelSettings { model: model.clone(), ..Default::default() };
-        OpenAIProvider { api_key, model, base_url, settings }
+        OpenAIProvider { api_key, model, base_url, settings, without_effort: AtomicBool::new(false) }
     }
 
     pub fn with_settings(mut self, settings: ModelSettings) -> Self {
@@ -68,8 +71,11 @@ impl LlmProvider for OpenAIProvider {
     }
 
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
-        let body = build_request_body(req, &self.model);
-        let body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+        let mut body = build_request_body(req, &self.model);
+        if self.without_effort.load(Ordering::Relaxed) {
+            remove_effort(&mut body);
+        }
+        let mut body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
 
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(HTTP_TIMEOUT))
@@ -90,8 +96,18 @@ impl LlmProvider for OpenAIProvider {
                 .header("content-type", "application/json")
                 .send(&body_bytes)
             {
-                Ok(resp) => {
+                Ok(mut resp) => {
                     let status = resp.status().as_u16();
+                    if status == 400 && body.get(EFFORT).is_some() {
+                        let text = resp.body_mut().read_to_string().unwrap_or_default();
+                        if !text.contains("reasoning") {
+                            return Err(ProviderError::Api { status, body: text });
+                        }
+                        self.without_effort.store(true, Ordering::Relaxed);
+                        remove_effort(&mut body);
+                        body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+                        continue;
+                    }
                     if is_retryable_status(status) && attempt < send_attempts(status) {
                         let wait = retry_after(&resp).unwrap_or_else(|| status_delay(status, attempt));
                         if interruptible_sleep(wait, req.cancel) {
@@ -125,6 +141,15 @@ impl LlmProvider for OpenAIProvider {
     }
 }
 
+/// How much a model reasons before it answers.
+const EFFORT: &str = "reasoning_effort";
+
+fn remove_effort(body: &mut Value) {
+    if let Some(body) = body.as_object_mut() {
+        body.remove(EFFORT);
+    }
+}
+
 /// Build the JSON request body for the OpenAI Chat Completions API.
 pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
@@ -132,6 +157,9 @@ pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     body.insert("model".into(), json!(req.model.unwrap_or(model)));
     body.insert("max_tokens".into(), json!(req.max_tokens.max(DEFAULT_MAX_TOKENS)));
     body.insert("stream".into(), json!(true));
+    // Without it some models reason until their output limit is reached, and nothing of that is an answer.
+    let effort = if req.no_thinking { "none" } else if req.effort.is_empty() { "medium" } else { req.effort };
+    body.insert(EFFORT.into(), json!(effort));
 
     // Tools: convert from generic JSON Schema to OpenAI's function format.
     let tools: Vec<Value> = req.tools.iter().map(|t| {
@@ -426,6 +454,7 @@ mod tests {
         };
         let body = build_request_body(&req, "gpt-4o");
         let messages = body["messages"].as_array().unwrap();
+        assert_eq!(body["reasoning_effort"], "high");
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[0]["content"], "GROUNDING RULES");
         assert_eq!(messages[1]["role"], "user");
@@ -448,6 +477,55 @@ mod tests {
         };
         let body = build_request_body(&req, "gpt-4o");
         assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["reasoning_effort"], "medium");
+        let body = build_request_body(&TurnRequest { no_thinking: true, ..req }, "gpt-4o");
+        assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[test]
+    fn an_endpoint_that_refuses_the_effort_is_asked_without_it() {
+        use super::super::provider::Message;
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut length, mut line) = (0, String::new());
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let has = body.get("reasoning_effort").is_some();
+                asked.push(has);
+                let (status, text) = if has {
+                    ("400 Bad Request", "{\"error\":\"unknown parameter reasoning_effort\"}".to_string())
+                } else {
+                    ("200 OK", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n".to_string())
+                };
+                write!(stream, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+            }
+            asked
+        });
+        struct Silent;
+        impl EventSink for Silent {
+            fn emit(&mut self, _: AgentEvent) {}
+        }
+        let provider = OpenAIProvider::new("key".into(), "m".into(), Some(address));
+        let cancel = AtomicBool::new(false);
+        let messages = vec![Message::user("hello")];
+        let req = TurnRequest { system: "", tools: &[], messages: &messages, max_tokens: 100, no_thinking: false, effort: "low", model: None, cancel: &cancel };
+        for _ in 0..2 {
+            assert!(provider.stream_turn(&req, &mut Silent).is_ok());
+        }
+        assert_eq!(server.join().unwrap(), [true, false, false]);
     }
 
     #[test]

@@ -99,8 +99,8 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--model NAME` | `claude-opus-5-6` | Name of the model |
 | `--api-key KEY` | from the environment | API key of the provider |
 | `--base-url URL` | none | Address of the API, for compatible endpoints |
-| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each |
-| `--no-thinking` | off | Leave the thinking block out of the request to the model |
+| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each, and an OpenAI-compatible endpoint that refuses it is asked without it |
+| `--no-thinking` | off | Leave the thinking block out of the request to the model, or send the effort `none` to an OpenAI-compatible one |
 | `--role-model ROLE=MODEL` | none | Model of one role (repeatable) |
 | `--role-effort ROLE=EFFORT` | none | Effort of one role (repeatable) |
 | `--system-prompt PATH` | none | A file whose text replaces the built-in system prompt |

@@ -1598,6 +1598,7 @@ pub(crate) fn drive(
     let mut last_turn = false;
     let mut max_tokens = ctx.max_tokens;
     let mut continued = 0;
+    let mut effort = turns.effort;
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
         return ending;
     }
@@ -1633,7 +1634,7 @@ pub(crate) fn drive(
                 messages: transcript.messages(),
                 max_tokens,
                 no_thinking: ctx.no_thinking,
-                effort: turns.effort,
+                effort,
                 model: turns.model,
                 cancel: &ctx.cancel,
             },
@@ -1670,6 +1671,7 @@ pub(crate) fn drive(
                 _ => None,
             })
             .collect();
+        let text_size = text.len();
         if !text.is_empty() {
             ending.text.push_str(&text);
             ending.last_text = text;
@@ -1680,6 +1682,7 @@ pub(crate) fn drive(
                 _ => None,
             })
             .collect();
+        let cut_in_thinking = calls.is_empty() && text_size < 80;
         let mut content = result.content;
         // A reply cut off inside its thinking has no signature for it, and cannot be sent back.
         if outcome == TurnOutcome::Stop(StageStatus::Truncated)
@@ -1704,6 +1707,10 @@ pub(crate) fn drive(
                 {
                     continued += 1;
                     max_tokens = max_tokens.max(CONTINUED_MAX_TOKENS);
+                    // All of it went into reasoning, and the next reply would end in the same way.
+                    if cut_in_thinking {
+                        effort = "low";
+                    }
                     transcript.push_user(&format!(
                         "{}\nYour last reply reached the output limit. Go on from where it stopped, \
                          and keep your reasoning short.",
