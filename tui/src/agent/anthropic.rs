@@ -5,12 +5,13 @@
 //! and prompt caching.
 
 use super::provider::{
-    backoff_delay, interruptible_sleep, is_retryable_status, send_attempts, status_delay, AgentEvent, ContentBlock, EventSink,
+    backoff_delay, interruptible_sleep, is_retryable_status, model_id, send_attempts, status_delay, thinks_long, AgentEvent, ContentBlock, EventSink,
     LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
-    MAX_SEND_ATTEMPTS,
+    MAX_SEND_ATTEMPTS, REASONING_MAX_TOKENS,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Parse a `Retry-After` header (delta-seconds form) into a duration.
@@ -86,12 +87,14 @@ pub struct AnthropicProvider {
     model: String,
     base_url: String,
     settings: ModelSettings,
+    /// Fields of the request that a compatible endpoint refused. They are not sent again.
+    refused: Mutex<Vec<&'static str>>,
 }
 
 impl AnthropicProvider {
     pub fn new(api_key: String, model: String) -> Self {
         let settings = ModelSettings { model: model.clone(), ..Default::default() };
-        AnthropicProvider { api_key, model, base_url: ANTHROPIC_API.into(), settings }
+        AnthropicProvider { api_key, model, base_url: ANTHROPIC_API.into(), settings, refused: Mutex::default() }
     }
 
     pub fn with_base_url(api_key: String, model: String, base_url: String) -> Self {
@@ -120,8 +123,12 @@ impl LlmProvider for AnthropicProvider {
     }
 
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
-        let body = build_request_body(req, &self.model);
-        let body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+        let mut body = build_request_body(req, &self.model);
+        let claude = capabilities(req.model.unwrap_or(&self.model)).claude;
+        for field in self.refused.lock().unwrap().iter() {
+            leave_out(&mut body, field, req);
+        }
+        let mut body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
 
         let agent = Self::agent();
 
@@ -141,8 +148,18 @@ impl LlmProvider for AnthropicProvider {
                 .header("content-type", "application/json")
                 .send(&body_bytes)
             {
-                Ok(resp) => {
+                Ok(mut resp) => {
                     let status = resp.status().as_u16();
+                    if !claude && matches!(status, 400 | 422) {
+                        let text = resp.body_mut().read_to_string().unwrap_or_default();
+                        let Some(field) = refused_field(&body, &text, req) else {
+                            return Err(ProviderError::Api { status, body: text });
+                        };
+                        self.refused.lock().unwrap().push(field);
+                        leave_out(&mut body, field, req);
+                        body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+                        continue;
+                    }
                     if is_retryable_status(status) && attempt < send_attempts(status) {
                         let wait = retry_after(&resp).unwrap_or_else(|| status_delay(status, attempt));
                         if interruptible_sleep(wait, req.cancel) {
@@ -177,30 +194,67 @@ impl LlmProvider for AnthropicProvider {
     }
 }
 
+const THINKING: &str = "thinking";
+const OUTPUT_CONFIG: &str = "output_config";
+const MAX_TOKENS: &str = "max_tokens";
+
+/// The field of `body` that a compatible endpoint, which answered with `text`, does not take and
+/// that the request can do without.
+fn refused_field(body: &Value, text: &str, req: &TurnRequest) -> Option<&'static str> {
+    let sent = |field: &str| body.get(field).is_some();
+    if text.contains(MAX_TOKENS) && body[MAX_TOKENS] != json!(asked_tokens(req)) {
+        Some(MAX_TOKENS)
+    } else if sent(OUTPUT_CONFIG) && (text.contains(OUTPUT_CONFIG) || text.contains("effort")) {
+        Some(OUTPUT_CONFIG)
+    } else if sent(THINKING) && (req.no_thinking || text.contains(THINKING)) {
+        // With --no-thinking the endpoint may be one that knows nothing of thinking and does not say so.
+        Some(THINKING)
+    } else {
+        None
+    }
+}
+
+fn leave_out(body: &mut Value, field: &str, req: &TurnRequest) {
+    if field == MAX_TOKENS {
+        body[MAX_TOKENS] = json!(asked_tokens(req));
+    } else if let Some(body) = body.as_object_mut() {
+        body.remove(field);
+    }
+}
+
+fn asked_tokens(req: &TurnRequest) -> u32 {
+    req.max_tokens.max(DEFAULT_MAX_TOKENS)
+}
+
 /// Build the JSON request body for the Anthropic Messages API.
 pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
-    let model = req.model.unwrap_or(model);
+    let model = model_id(req.model.unwrap_or(model));
     let caps = capabilities(model);
 
     body.insert("model".into(), json!(model));
-    body.insert("max_tokens".into(), json!(req.max_tokens.max(caps.max_tokens)));
+    let long = !caps.claude && !req.no_thinking && thinks_long(req.effort);
+    body.insert(MAX_TOKENS.into(), json!(req.max_tokens.max(if long { REASONING_MAX_TOKENS } else { caps.max_tokens })));
     body.insert("stream".into(), json!(true));
 
-    // Thinking config: skip when `no_thinking` is set (e.g. for Anthropic-compatible proxies
-    // like DeepSeek that may not support the Anthropic-specific `thinking` parameter).
+    // Thinking config: left out of a request to Claude when `no_thinking` is set. Other models may
+    // think on their own unless they are told not to, and an endpoint that does not know the field
+    // is asked again without it.
     // `summarized` is the display that returns the reasoning as text for the user to read.
     if !req.no_thinking && caps.adaptive_thinking {
         body.insert("thinking".into(), json!({
             "type": "adaptive",
             "display": "summarized"
         }));
+    } else if req.no_thinking && !caps.claude {
+        body.insert(THINKING.into(), json!({ "type": "disabled" }));
     }
 
     // Output effort (Anthropic `output_config.effort`: low|medium|high|xhigh|max). It is always
-    // sent to a Claude model that takes it. A proxy that was told to skip `thinking` gets neither.
-    let effort = if req.effort.is_empty() && caps.claude { DEFAULT_EFFORT } else { req.effort };
-    if caps.effort && (caps.claude || !req.no_thinking) && !effort.is_empty() {
+    // sent to a model that takes it: without it some think until their output limit is reached, and
+    // nothing of that is an answer. Another model that is told not to think gets none.
+    let effort = if req.effort.is_empty() { DEFAULT_EFFORT } else { req.effort };
+    if caps.effort && (caps.claude || !req.no_thinking) {
         body.insert("output_config".into(), json!({ "effort": effort }));
     }
 
@@ -743,16 +797,83 @@ mod tests {
     }
 
     #[test]
-    fn no_thinking_omits_thinking_and_effort() {
+    fn another_model_is_told_not_to_think() {
         let cancel = AtomicBool::new(false);
         let msgs = vec![Message::user("hello")];
         let body = build_request_body(
             &req("SYS", &[], &msgs, true, "high", &cancel),
             "deepseek-chat",
         );
-        // Anthropic-compatible proxies (DeepSeek) get neither field.
-        assert!(body.get("thinking").is_none());
+        assert_eq!(body["thinking"], json!({ "type": "disabled" }));
         assert!(body.get("output_config").is_none());
+        assert_eq!(body["max_tokens"], 16_000);
+    }
+
+    #[test]
+    fn another_model_gets_an_effort_and_room_for_its_thinking() {
+        let cancel = AtomicBool::new(false);
+        let msgs = vec![Message::user("hello")];
+        for (effort, sent, max_tokens) in [("", "medium", 16_000), ("medium", "medium", 16_000), ("high", "high", 128_000), ("max", "max", 128_000)] {
+            let body = build_request_body(&req("SYS", &[], &msgs, false, effort, &cancel), "glm-5.3[1m]");
+            assert_eq!(body["model"], "glm-5.3");
+            assert_eq!(body["output_config"]["effort"], sent);
+            assert_eq!(body["max_tokens"], max_tokens, "{effort}");
+        }
+    }
+
+    #[test]
+    fn an_endpoint_is_asked_again_without_what_it_refuses() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        // What is asked for, and which of the fields each request had: the long limit, the effort, thinking.
+        let cases: [(&str, bool, &[(bool, bool, bool)]); 2] = [
+            ("max", false, &[(true, true, true), (false, true, true), (false, false, true), (false, false, false), (false, false, false)]),
+            ("max", true, &[(false, false, true), (false, false, false), (false, false, false)]),
+        ];
+        for (effort, no_thinking, expected) in cases {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            let times = expected.len();
+            let server = std::thread::spawn(move || {
+                let mut asked = Vec::new();
+                for _ in 0..times {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let (mut length, mut line) = (0, String::new());
+                    while reader.read_line(&mut line).unwrap() > 2 {
+                        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                        line.clear();
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    let had = (body["max_tokens"] == 128_000, body.get("output_config").is_some(), body.get("thinking").is_some());
+                    asked.push(had);
+                    let (status, text) = match had {
+                        (true, ..) => ("400 Bad Request", "max_tokens is illegal"),
+                        (_, true, _) => ("400 Bad Request", "unknown field output_config"),
+                        // This one does not name the field when it was told not to think.
+                        (.., true) => ("422 Unprocessable Entity", if no_thinking { "bad request" } else { "unknown field thinking" }),
+                        _ => ("200 OK", concat!(
+                            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"hi\"}}\n\n",
+                            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+                            "data: {\"type\":\"message_stop\"}\n\n",
+                        )),
+                    };
+                    write!(stream, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+                }
+                asked
+            });
+            let provider = AnthropicProvider::with_base_url("key".into(), "m".into(), address);
+            let cancel = AtomicBool::new(false);
+            let msgs = vec![Message::user("hello")];
+            for _ in 0..2 {
+                let answer = provider.stream_turn(&req("SYS", &[], &msgs, no_thinking, effort, &cancel), &mut TestSink::new());
+                assert!(answer.is_ok(), "{:?}", answer.err());
+            }
+            assert_eq!(server.join().unwrap(), expected);
+        }
     }
 
     #[test]

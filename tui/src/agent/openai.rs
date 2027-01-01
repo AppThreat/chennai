@@ -5,9 +5,9 @@
 //! where the URL ends in a version, unless it is there already.
 
 use super::provider::{
-    backoff_delay, interruptible_sleep, is_retryable_status, send_attempts, status_delay, AgentEvent, ContentBlock, EventSink,
+    backoff_delay, interruptible_sleep, is_retryable_status, model_id, send_attempts, status_delay, thinks_long, AgentEvent, ContentBlock, EventSink,
     LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
-    MAX_SEND_ATTEMPTS,
+    MAX_SEND_ATTEMPTS, REASONING_MAX_TOKENS,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -155,10 +155,6 @@ const EFFORT: &str = "reasoning_effort";
 
 const MAX_TOKENS: &str = "max_tokens";
 
-/// The output limit from the effort `high` on. Reasoning counts as output, and at such an effort it can take more
-/// than the answer is allowed to.
-const REASONING_MAX_TOKENS: u32 = 128_000;
-
 fn asked_tokens(req: &TurnRequest) -> u32 {
     req.max_tokens.max(DEFAULT_MAX_TOKENS)
 }
@@ -173,8 +169,8 @@ fn remove_effort(body: &mut Value) {
 pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
 
-    body.insert("model".into(), json!(req.model.unwrap_or(model)));
-    let reasons = !req.no_thinking && matches!(req.effort, "high" | "xhigh" | "max");
+    body.insert("model".into(), json!(model_id(req.model.unwrap_or(model))));
+    let reasons = !req.no_thinking && thinks_long(req.effort);
     body.insert(MAX_TOKENS.into(), json!(if reasons { asked_tokens(req).max(REASONING_MAX_TOKENS) } else { asked_tokens(req) }));
     body.insert("stream".into(), json!(true));
     // Without it some models reason until their output limit is reached, and nothing of that is an answer.

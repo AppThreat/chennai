@@ -259,6 +259,7 @@ impl Config {
             .map(|s| s.to_string())
             .or_else(|| env_var("CHENNAI_MODEL"))
             .or(file_cfg.model)
+            .or_else(|| gateway_model(&provider, cli_base_url.is_some()))
             .unwrap_or_else(default_model);
 
         let base_url = cli_base_url
@@ -422,6 +423,16 @@ impl Config {
 /// Read an environment variable, treating an empty value as unset.
 fn env_var(name: &str) -> Option<String> {
     crate::shared::environment::var(name).filter(|s| !s.is_empty())
+}
+
+/// The model of a gateway that Claude Code was set up for, which is named beside its address. It counts
+/// only when that address is used.
+fn gateway_model(provider: &ProviderKind, other_address: bool) -> Option<String> {
+    let used = *provider == ProviderKind::Anthropic
+        && !other_address
+        && env_var("CHENNAI_BASE_URL").is_none()
+        && env_var("ANTHROPIC_BASE_URL").is_some();
+    used.then(|| env_var("ANTHROPIC_DEFAULT_OPUS_MODEL")).flatten()
 }
 
 fn default_model() -> String {
@@ -596,6 +607,17 @@ mod tests {
         // Anthropic provider honors ANTHROPIC_BASE_URL when CHENNAI_BASE_URL is unset.
         let cfg = Config::load_with_base_url(Some("anthropic"), None, None, None, false, None, false, None, None, None);
         assert_eq!(cfg.base_url.as_deref(), Some("https://gateway.test/anthropic"));
+        // The model that is named beside that address counts with it only.
+        let prev_model = std::env::var("ANTHROPIC_DEFAULT_OPUS_MODEL").ok();
+        unsafe { std::env::set_var("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.3[1m]"); }
+        assert_eq!(gateway_model(&ProviderKind::Anthropic, false).as_deref(), Some("glm-5.3[1m]"));
+        assert_eq!(gateway_model(&ProviderKind::Anthropic, true), None);
+        assert_eq!(gateway_model(&ProviderKind::OpenAI, false), None);
+        unsafe {
+            std::env::set_var("CHENNAI_BASE_URL", "https://primary.test/v1");
+            assert_eq!(gateway_model(&ProviderKind::Anthropic, false), None);
+            match prev_model { Some(v) => std::env::set_var("ANTHROPIC_DEFAULT_OPUS_MODEL", v), None => std::env::remove_var("ANTHROPIC_DEFAULT_OPUS_MODEL") }
+        }
         // CHENNAI_BASE_URL takes precedence when both are set.
         unsafe { std::env::set_var("CHENNAI_BASE_URL", "https://primary.test/v1"); }
         let cfg = Config::load_with_base_url(Some("anthropic"), None, None, None, false, None, false, None, None, None);

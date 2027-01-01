@@ -11,11 +11,12 @@ pub type Ready = Arc<OnceLock<()>>;
 
 /// Taken from the shell when the program does not have them: what Java programs need, and the
 /// variables of chennai's model.
-const IF_MISSING: [&str; 9] = [
+const IF_MISSING: [&str; 10] = [
     "JAVA_HOME",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
     "OPENAI_API_KEY",
     "CHENNAI_PROVIDER",
     "CHENNAI_MODEL",

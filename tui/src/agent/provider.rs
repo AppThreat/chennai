@@ -285,6 +285,23 @@ pub fn backoff_delay(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(millis.min(8_000))
 }
 
+/// The output limit from the effort `high` on. Thinking counts as output, and at such an effort it can take more
+/// than the answer is allowed to.
+pub(super) const REASONING_MAX_TOKENS: u32 = 128_000;
+
+/// Whether a model thinks long enough at `effort` to need [`REASONING_MAX_TOKENS`].
+pub(super) fn thinks_long(effort: &str) -> bool {
+    matches!(effort, "high" | "xhigh" | "max")
+}
+
+/// What Claude Code adds to the name of a model with a window of a million tokens. No API knows it.
+pub(super) const MILLION: &str = "[1m]";
+
+/// The name of `model` as its API knows it.
+pub(super) fn model_id(model: &str) -> &str {
+    model.strip_suffix(MILLION).unwrap_or(model)
+}
+
 /// How often a request with this answer is sent in all. A limit on requests is for a minute in most places, so
 /// it is waited for longer than a server that fails.
 pub fn send_attempts(status: u16) -> u32 {

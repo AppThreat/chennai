@@ -57,6 +57,8 @@ workflows = 1
 
 The provider has one more rule. When neither `--provider` nor `CHENNAI_PROVIDER` names one and `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` is set, the provider is `anthropic`, whatever the file says. A name that is none of the three counts as `anthropic`.
 
+The variables with which Claude Code is set up for another endpoint work for chennai too. When `ANTHROPIC_BASE_URL` is the address in use and nothing names a model, chennai uses the one of `ANTHROPIC_DEFAULT_OPUS_MODEL`. A name may end in `[1m]`, which stands for a context window of a million tokens: chennai then summarizes a conversation much later, and leaves the ending out of its requests.
+
 `compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty, Rex and tmux](terminals.md) what `terminal` does. `links` turns the [links on file places](terminals.md#links-on-file-places) off, and `progress` the [progress bar, window title and tmux status](terminals.md#progress-window-title-and-tmux-status).
 
 The file holds no API key: set the key in the environment or pass `--api-key`. Keys that chennai does not know are ignored. Without `--sandbox`, chennai does not start when the file is not valid TOML. When one of `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `conversations` or `work_dir` has a value of the wrong type, none of these is taken from the file. The settings page of the desktop interface says what is wrong with such a file.
@@ -99,8 +101,8 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--model NAME` | `claude-opus-5-6` | Name of the model |
 | `--api-key KEY` | from the environment | API key of the provider |
 | `--base-url URL` | none | Address of the API, for compatible endpoints |
-| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each, and an OpenAI-compatible endpoint that refuses it is asked without it |
-| `--no-thinking` | off | Leave the thinking block out of the request to the model, or send the effort `none` to an OpenAI-compatible one |
+| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each, and a compatible endpoint that refuses it is asked without it. From `high` on, a model other than Claude may write up to 128,000 tokens a reply, because its thinking counts as output |
+| `--no-thinking` | off | Leave the thinking block out of the request to a Claude model, tell another model on an Anthropic-compatible endpoint not to think, or send the effort `none` to an OpenAI-compatible one |
 | `--role-model ROLE=MODEL` | none | Model of one role (repeatable) |
 | `--role-effort ROLE=EFFORT` | none | Effort of one role (repeatable) |
 | `--system-prompt PATH` | none | A file whose text replaces the built-in system prompt |
@@ -165,6 +167,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `ANTHROPIC_API_KEY` | Key for the anthropic provider |
 | `ANTHROPIC_AUTH_TOKEN` | Used when `ANTHROPIC_API_KEY` is not set, as Claude Code and compatible gateways set it. It also selects the anthropic provider |
 | `ANTHROPIC_BASE_URL` | Address of the Anthropic API, when `CHENNAI_BASE_URL` is not set. It also selects the anthropic provider |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | The model, when `ANTHROPIC_BASE_URL` is in use and no model is named |
 | `OPENAI_API_KEY` | Key for the openai provider |
 | `CHENNAI_PROVIDER` | Same as `--provider` |
 | `CHENNAI_MODEL` | Same as `--model` |
@@ -243,7 +246,7 @@ A sandboxed program may read the toolchains where these point, so that it finds 
 | `XDG_CONFIG_HOME`, `GHOSTTY_RESOURCES_DIR` | Where the desktop interface looks for Ghostty's settings and themes |
 | `XDG_CONFIG_HOME`, `CODEX_HOME` | Where `chennai setup agents` finds the settings of OpenCode and Codex |
 
-A desktop interface that was started from the Finder or a desktop entry has a short environment. It then asks your login shell once, takes its `PATH`, and takes these when it has none of its own: `JAVA_HOME`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `CHENNAI_PROVIDER`, `CHENNAI_MODEL`, `CHENNAI_BASE_URL` and `CHENNAI_TERMINAL`. Other variables that only your shell sets do not reach it.
+A desktop interface that was started from the Finder or a desktop entry has a short environment. It then asks your login shell once, takes its `PATH`, and takes these when it has none of its own: `JAVA_HOME`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `OPENAI_API_KEY`, `CHENNAI_PROVIDER`, `CHENNAI_MODEL`, `CHENNAI_BASE_URL` and `CHENNAI_TERMINAL`. Other variables that only your shell sets do not reach it.
 
 ### Ghostty, Rex and tmux
 
