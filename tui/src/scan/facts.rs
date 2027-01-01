@@ -719,6 +719,38 @@ fn tls_settings(ctx: &AgentCtx) -> Result<String, String> {
     Ok(text)
 }
 
+/// The slices of `atom reachables` for the open atom, where it was made without them. atom works on a copy.
+pub fn reachables(ctx: &AgentCtx) -> Result<String, String> {
+    let (Some(root), Some(engine)) = (&ctx.source_root, &ctx.engine) else { return Err("no atom is open".into()) };
+    let work = run::temp_dir("atom").map_err(|e| e.to_string())?;
+    let (copy, slices) = (work.path().join("copy.atom"), work.path().join("slices.json"));
+    let language = {
+        let engine = engine.lock().unwrap();
+        engine.copy_atom(&copy)?;
+        engine.atom.as_ref().map(|a| a.language.clone()).ok_or("the language of the atom is not known")?
+    };
+    let mut command = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?);
+    command.arg("reachables");
+    let _cache = reusing(&mut command, root, ctx.reports_dir.as_deref(), work.path())?;
+    let status = command
+        .reads(root)
+        .writes(work.path())
+        .args(["--reuse-atom", "--language", &language, "--output"])
+        .arg(&copy)
+        .arg("--slice-outfile")
+        .arg(&slices)
+        .arg(root)
+        .current_dir(work.path())
+        .stdout_as_messages()
+        .status()
+        .map_err(|e| format!("atom did not start: {e}"))?;
+    match std::fs::read_to_string(&slices) {
+        Ok(text) => Ok(text),
+        Err(_) if status.success() => Ok("[]".into()),
+        Err(_) => Err(format!("atom stopped with {status}")),
+    }
+}
+
 /// The records of atom in `text`, with those of the broken ciphers that the crypto flows of the
 /// slices at `slices` name. atom writes no slices when it found no flow.
 fn with_ciphers(text: &str, slices: &Path) -> Result<String, String> {

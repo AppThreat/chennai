@@ -43,6 +43,12 @@ fn language(file: &str) -> Option<&'static str> {
     LANGUAGES.iter().find(|(_, _, extensions)| extensions.contains(&extension)).map(|(name, ..)| *name)
 }
 
+/// Whether `file` is in the language with this name. A header belongs to C.
+pub(super) fn is_in(file: &str, name: &str) -> bool {
+    let header = [".h", ".hh", ".hpp"].iter().any(|e| file.ends_with(e));
+    language(file) == Some(name) || (header && name == "C and C++") || (file.ends_with(".mts") || file.ends_with(".cts")) && name.starts_with("JavaScript")
+}
+
 /// Each file of a project with its size and time.
 pub(super) type Files = BTreeMap<String, (u64, u128)>;
 

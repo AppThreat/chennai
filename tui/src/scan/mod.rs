@@ -11,7 +11,7 @@ pub(crate) mod calls;
 mod checks;
 pub mod doctor;
 mod dotnet;
-mod facts;
+pub(crate) mod facts;
 mod graph;
 pub use facts::MEMORY_REPORT;
 pub use files::own_files;

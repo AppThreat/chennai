@@ -227,6 +227,8 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 baseline: baseline.clone(),
                 threat_model: threat_model.clone(),
                 allow_build: *allow_build,
+                only: None,
+                reachables: false,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             let json = *json || *format == Some(PrintFormat::Json);

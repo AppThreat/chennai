@@ -104,8 +104,9 @@ Decisions are what `chennai triage` recorded in `.chen/triage.json`, and notes a
 and needs `--yes` without a terminal or with `--json`. The exit status is 1 when a file that was to go is
 still there.
 
-A [fuzz target](fuzzing.md#preparing-a-target) is a folder in `.chen/fuzz`, with its runs and results. A harness that a
-person changed stays with every action, and so do the targets in `.chennai/fuzz`, which belong to the project.
+A [fuzz target](fuzzing.md#preparing-a-target) is a folder in `.chen/fuzz`, with its runs and results. Its
+build is in the cache folder, beside the cache of atom for the project. A harness that a person changed stays with every
+action, and so do the targets in `.chennai/fuzz`, which belong to the project.
 
 Facts in [git notes](memory.md) are not in `.chen`, and `chennai session` does not touch them.
 `chennai memory forget` and `purge` remove those.

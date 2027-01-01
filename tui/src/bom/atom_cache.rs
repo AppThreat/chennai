@@ -16,6 +16,9 @@ use std::time::{Duration, SystemTime};
 const MARKER: &str = "chennai-atom-cache.json";
 /// The folder that atom writes, beside the marker.
 const FILES: &str = "cache";
+/// What `chennai fuzz` builds, beside the caches of atom: below the project atom would read the copies
+/// of the source again.
+const BUILDS: &str = "fuzz";
 /// The file whose time says when the unused caches were last looked for.
 const PRUNED: &str = "pruned";
 /// A cache that was not used for this long is removed.
@@ -94,6 +97,15 @@ fn keep(project: &Path, home: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The folder for the builds of the fuzz target `name`, if there is a cache folder outside of the project.
+pub fn builds(project: &Path, name: &str) -> Option<PathBuf> {
+    let home = places::atom_home(project)?;
+    keep(project, &home).ok()?;
+    let dir = home.join(BUILDS);
+    places::own_folder(&dir).ok()?;
+    Some(dir.join(name))
+}
+
 /// Remove the oldest of atom's entries in `dir` when they take more than `most` bytes: its files,
 /// and the folder of each key below `astgen`. Only what has a name that atom gives counts. One that
 /// is still wanted is made again. No link is followed.
@@ -153,7 +165,7 @@ fn project_of(home: &Path) -> Option<PathBuf> {
 }
 
 /// The bytes of the files below `dir` and the time of the newest of them. Links are not followed.
-fn contents(dir: &Path) -> (u64, SystemTime) {
+pub fn contents(dir: &Path) -> (u64, SystemTime) {
     let mut open = vec![dir.to_path_buf()];
     let (mut total, mut newest) = (0, SystemTime::UNIX_EPOCH);
     while let Some(folder) = open.pop() {
@@ -193,8 +205,10 @@ pub fn remove(home: &Path) -> Result<(), String> {
         return Err(format!("{} is not a cache that chennai marked", home.display()));
     }
     let failed = |e: std::io::Error| format!("{}: {e}", home.display());
-    if home.join(FILES).symlink_metadata().is_ok() {
-        remove_files(&home.join(FILES)).map_err(failed)?;
+    for dir in [FILES, BUILDS].map(|name| home.join(name)) {
+        if dir.symlink_metadata().is_ok() {
+            remove_files(&dir).map_err(failed)?;
+        }
     }
     let marker = home.join(MARKER);
     let _ = std::fs::remove_file(format!("{}.seal", marker.display()));
