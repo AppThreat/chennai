@@ -1407,9 +1407,9 @@ pub struct FuzzRun {
 /// The model that writes a harness.
 #[derive(clap::Args, Debug)]
 pub struct FuzzModel {
-    /// The most weighted tokens the model may use.
-    #[arg(long, default_value_t = 400_000)]
-    pub token_budget: u64,
+    /// The most weighted tokens the model may use. 400000 without it, and 1000000 from the effort high on.
+    #[arg(long)]
+    pub token_budget: Option<u64>,
     /// LLM provider to use (anthropic or openai).
     #[arg(long)]
     pub provider: Option<String>,

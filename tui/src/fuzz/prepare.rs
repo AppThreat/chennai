@@ -8,12 +8,15 @@ use crate::agent::budget::Limits;
 use crate::agent::orchestrator::{Isolated, run_subagent_with};
 use crate::agent::record::StageStatus;
 use crate::agent::review::dispatch_read_only;
+use crate::agent::provider::AgentEvent;
 use crate::agent::{AgentCtx, ToolExecResult, fence, parse_frontmatter, tools};
 use crate::shared::places;
 use serde_json::{Value, json};
 use regex::Regex;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 const ROLE: &str = include_str!("../../agents/roles/fuzz-writer.md");
 const ANSWER: &str = "fuzz_prepare";
@@ -337,6 +340,38 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
     out
 }
 
+/// How long nothing is said while a model thinks or writes.
+const QUIET: Duration = Duration::from_secs(30);
+
+/// Tells from time to time that a model is at work, since one turn can take minutes.
+struct Pause {
+    last: Instant,
+    words: usize,
+}
+
+impl Pause {
+    fn new() -> Pause {
+        Pause { last: Instant::now(), words: 0 }
+    }
+
+    fn hear(&mut self, event: &AgentEvent, now: Instant) -> Option<String> {
+        match event {
+            AgentEvent::ThinkingDelta(text) => self.words += text.matches(' ').count(),
+            AgentEvent::TextDelta(_) => {}
+            // A call is shown by itself.
+            _ => {
+                (self.last, self.words) = (now, 0);
+                return None;
+            }
+        }
+        if now.duration_since(self.last) < QUIET {
+            return None;
+        }
+        self.last = now;
+        Some(format!("the model is thinking, about {} words so far", self.words))
+    }
+}
+
 /// Have the model of `ctx` write the target. Returns what was written, or why nothing was.
 pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dyn FnMut(&str)) -> Result<Prepared, String> {
     let Asked { name, known, replace, .. } = *asked;
@@ -350,6 +385,14 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     definitions.push(write_tool());
     let mut outcome: Option<Prepared> = None;
     let mut reads = 0;
+    let tell = RefCell::new(tell);
+    let tell = |line: &str| (tell.borrow_mut())(line);
+    let pause = RefCell::new(Pause::new());
+    let heard = |event: &AgentEvent| {
+        if let Some(line) = pause.borrow_mut().hear(event, Instant::now()) {
+            tell(&line);
+        }
+    };
     let mut dispatch = |call_id: &str, tool: &str, input: &Value| -> (ToolExecResult, bool) {
         if tool != ANSWER {
             let what = input.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or_default();
@@ -389,6 +432,7 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
             effort: role.effort.clone(),
             answer_tools: &[ANSWER],
             dispatch: &mut dispatch,
+            heard: Some(&heard),
         }),
     );
     outcome.ok_or_else(|| {
@@ -434,6 +478,18 @@ mod tests {
         let wrong = from_call(dir.path(), &call("rust", &files[1..], ""), "a", None).unwrap_err();
         assert!(wrong.contains("harness/Cargo.toml"), "{wrong}");
         assert!(from_call(dir.path(), &call("javascript", &[("target.toml", "")], ""), "a", None).is_err());
+    }
+
+    #[test]
+    fn a_long_thought_is_told_from_time_to_time() {
+        let mut pause = Pause::new();
+        let (start, thought) = (pause.last, AgentEvent::ThinkingDelta("one two three ".into()));
+        assert_eq!(pause.hear(&thought, start + Duration::from_secs(5)), None);
+        assert!(pause.hear(&thought, start + Duration::from_secs(31)).unwrap().contains("about 6 words"));
+        assert_eq!(pause.hear(&thought, start + Duration::from_secs(40)), None);
+        let usage = AgentEvent::StopReason("tool_use".into());
+        assert_eq!(pause.hear(&usage, start + Duration::from_secs(70)), None);
+        assert!(pause.hear(&thought, start + Duration::from_secs(101)).unwrap().contains("about 3 words"));
     }
 
     #[test]

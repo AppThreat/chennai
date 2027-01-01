@@ -165,6 +165,8 @@ pub struct Isolated<'a> {
     pub answer_tools: &'a [&'a str],
     /// Runs one tool call. The second value says that the sub-agent has given its answer.
     pub dispatch: &'a mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
+    /// Gets what the model sends while it writes, for a run that someone waits for.
+    pub heard: Option<&'a dyn Fn(&AgentEvent)>,
 }
 
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
@@ -248,11 +250,16 @@ pub fn run_subagent_with(
     };
     let (model, effort) = role_settings(ctx, role_name, &role_def);
 
-    // Silent sink that discards events (sub-agents are invisible to the user).
-    struct SilentSink;
-    impl EventSink for SilentSink {
-        fn emit(&mut self, _event: AgentEvent) {}
+    // Sub-agents are invisible to the user, unless the caller listens.
+    struct Listener<'a>(Option<&'a dyn Fn(&AgentEvent)>);
+    impl EventSink for Listener<'_> {
+        fn emit(&mut self, event: AgentEvent) {
+            if let Some(heard) = self.0 {
+                heard(&event);
+            }
+        }
     }
+    let mut listener = Listener(isolated.as_ref().and_then(|i| i.heard));
 
     let env = ctx.tool_env();
     let answered = Cell::new(false);
@@ -285,7 +292,7 @@ pub fn run_subagent_with(
         shared_memory,
         answer,
     };
-    let ending = drive(ctx, &mut transcript, &turns, &mut SilentSink, &mut run);
+    let ending = drive(ctx, &mut transcript, &turns, &mut listener, &mut run);
     let error = match ending.status {
         StageStatus::Refused | StageStatus::Failed => incomplete_message(&ending),
         _ => None,

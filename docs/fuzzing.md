@@ -68,6 +68,8 @@ chennai fuzz targets --slices slices.json
 
 `prepare` uses a fuzz test of the project when there is one. Otherwise, with the key of a model, the model reads the code and writes the target. Without a key, or with `--template`, chennai fills in a template, which fits functions that take bytes, text, a stream or a path. Your coding agent can write one with [its own model](#from-your-coding-agent). The fuzzing itself never calls a model.
 
+The effort `medium` is enough for most targets. From `--effort high` on, a model can think for many minutes about one reply, and chennai says every half minute that it is still at work. `--token-budget` limits what one `prepare` may use: 400,000 weighted tokens by default, and 1,000,000 from the effort `high` on.
+
 A target is a folder in `.chen/fuzz`. Read it, and change it where you know better:
 
 | File | What it is |

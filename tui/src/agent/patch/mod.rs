@@ -389,6 +389,7 @@ fn propose(
             effort: role.effort.clone(),
             answer_tools: &["propose_patch"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
     if candidates.is_empty() && !result.status.is_completed() {
@@ -505,6 +506,7 @@ fn judge(
             effort: role.effort.clone(),
             answer_tools: &["review_patch"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
     answer.ok_or_else(|| {

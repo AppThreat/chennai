@@ -321,6 +321,7 @@ fn review_one(
             effort: role.effort.clone(),
             answer_tools: &["review_finding"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
 

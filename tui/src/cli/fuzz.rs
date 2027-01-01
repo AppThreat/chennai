@@ -100,14 +100,15 @@ fn limits(o: &FuzzRun) -> Limits {
 fn model(project: &Path, o: &FuzzModel) -> Option<AgentCtx> {
     let mut config = Config::load_with_base_url(
         o.provider.as_deref(), o.model.as_deref(), o.api_key.as_deref(), o.base_url.as_deref(),
-        o.no_thinking, o.effort.as_deref(), false, None, None, Some(o.token_budget),
+        o.no_thinking, o.effort.as_deref(), false, None, None, o.token_budget,
     );
     config.role_models = Default::default();
     if !config.enabled {
         return None;
     }
     let provider = agent::create_provider(&config).unwrap_or_else(|e| refuse(&format!("provider: {e}")));
-    let mut ctx = AgentCtx { orchestrate: false, token_budget: o.token_budget, ..AgentCtx::new(provider, &config) };
+    let token_budget = o.token_budget.unwrap_or(if agent::provider::thinks_long(&config.effort) { 1_000_000 } else { 400_000 });
+    let mut ctx = AgentCtx { orchestrate: false, token_budget, ..AgentCtx::new(provider, &config) };
     // A harness, a generator and the cases come in one call, which must not be cut off.
     ctx.max_tokens = ctx.max_tokens.max(32_000);
     ctx.source_root = Some(project.to_string_lossy().into_owned());

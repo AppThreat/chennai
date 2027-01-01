@@ -507,6 +507,7 @@ fn a_built_in_stage_can_still_answer_at_its_limit() {
         effort: None,
         answer_tools: &["review_finding"],
         dispatch: &mut dispatch,
+        heard: None,
     };
     let result = orchestrator::run_subagent_with(&ctx, "refuter", "The claim.", Limits::turns(2), Some(isolated));
     assert_eq!(result.status, StageStatus::Completed);

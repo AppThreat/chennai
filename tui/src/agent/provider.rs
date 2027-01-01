@@ -290,7 +290,7 @@ pub fn backoff_delay(attempt: u32) -> std::time::Duration {
 pub(super) const REASONING_MAX_TOKENS: u32 = 128_000;
 
 /// Whether a model thinks long enough at `effort` to need [`REASONING_MAX_TOKENS`].
-pub(super) fn thinks_long(effort: &str) -> bool {
+pub fn thinks_long(effort: &str) -> bool {
     matches!(effort, "high" | "xhigh" | "max")
 }
 
