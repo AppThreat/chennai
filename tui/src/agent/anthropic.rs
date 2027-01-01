@@ -552,7 +552,7 @@ fn parse_sse_stream<R: Read>(
                 // Actually, we need to send the ToolCall event here after accumulating all deltas.
                 if let Some(AccumBlock::ToolUse { id, name, input }) = &blocks.get(index)
                     && !id.is_empty() {
-                        let parsed: Value = serde_json::from_str(input).unwrap_or(json!({}));
+                        let parsed: Value = super::call_arguments(input);
                         sink.emit(AgentEvent::ToolCall {
                             id: id.clone(),
                             name: name.clone(),
@@ -601,7 +601,7 @@ fn parse_sse_stream<R: Read>(
         AccumBlock::Thinking { text, signature } => ContentBlock::Thinking { text, signature },
         AccumBlock::RedactedThinking { data } => ContentBlock::RedactedThinking { data },
         AccumBlock::ToolUse { id, name, input } => {
-            let parsed: Value = serde_json::from_str(&input).unwrap_or(json!({}));
+            let parsed: Value = super::call_arguments(&input);
             ContentBlock::ToolUse { id, name, input: parsed }
         }
     }).collect();

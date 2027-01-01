@@ -793,6 +793,9 @@ pub struct ToolExecResult {
 }
 
 pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) -> ToolExecResult {
+    if let Some(why) = invalid_arguments(input) {
+        return ToolExecResult { call_id: call_id.into(), content: why, is_error: true };
+    }
     let result = match name {
         "atom_traversal_docs" => traversal_docs_dispatch(call_id, input),
         "atom_summary" => engine_request(env, call_id, "summary", input),
@@ -1124,6 +1127,24 @@ fn wrap_result(call_id: &str, result: Result<String, String>) -> ToolExecResult 
         Ok(content) => ToolExecResult { call_id: call_id.into(), content, is_error: false },
         Err(content) => ToolExecResult { call_id: call_id.into(), content, is_error: true },
     }
+}
+
+/// The key that stands in a call for arguments that are no JSON, with the reason.
+pub const INVALID_ARGUMENTS: &str = "invalid_arguments";
+
+/// The arguments of a call. Those that are no JSON are often cut off, and the tool has to say so: with none
+/// at all the model would be told that it left something out.
+pub(crate) fn call_arguments(text: &str) -> Value {
+    if text.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str(text).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: format!("{e}, after {} characters", text.len()) }))
+}
+
+/// What the model is told of such a call.
+pub fn invalid_arguments(input: &Value) -> Option<String> {
+    let why = input[INVALID_ARGUMENTS].as_str()?;
+    Some(format!("the arguments of this call are not valid JSON ({why}). They were cut off, or a string in them is not escaped. Send the call again, and make it shorter if it is long"))
 }
 
 /// Maximum bytes of tool result content sent back to the LLM per tool call.
@@ -2342,6 +2363,15 @@ mod tests {
         let result = dispatch_tool(&ctx.tool_env(), "id1", "nonexistent_tool", &serde_json::json!({}));
         assert!(result.is_error);
         assert!(result.content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn a_call_that_was_cut_off_is_named_as_such() {
+        assert_eq!(call_arguments(" "), json!({}));
+        assert_eq!(call_arguments(r#"{"a":1}"#), json!({"a": 1}));
+        assert!(invalid_arguments(&json!({})).is_none());
+        let why = invalid_arguments(&call_arguments(r#"{"files":[{"path":"harness/ma"#)).unwrap();
+        assert!(why.contains(" characters") && why.contains("Send the call again"), "{why}");
     }
 
     #[test]

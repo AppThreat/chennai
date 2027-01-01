@@ -1,8 +1,8 @@
 //! OpenAI-compatible Chat Completions API provider.
 //!
 //! Supports any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, vLLM, llama.cpp, OpenRouter).
-//! The `base_url` is configurable; the path `/v1/chat/completions` is appended automatically if
-//! not already present in the URL.
+//! The `base_url` is configurable; the path `/v1/chat/completions` is appended, without the `/v1`
+//! where the URL ends in a version, unless it is there already.
 
 use super::provider::{
     backoff_delay, interruptible_sleep, is_retryable_status, AgentEvent, ContentBlock, EventSink,
@@ -47,14 +47,15 @@ impl OpenAIProvider {
     }
 }
 
-/// Ensure the base URL ends with `/v1/chat/completions`.
+/// The address of the chat completions. A base that ends in a version, such as `/v1` or the `/v4` of
+/// z.ai, gets no second one.
 fn normalize_base_url(url: &str) -> String {
     let url = url.trim_end_matches('/');
+    let last = url.rsplit('/').next().unwrap_or_default();
+    let versioned = last.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if url.ends_with("/chat/completions") {
-        // Explicit completions endpoint — respect it as-is (covers non-`/v1`
-        // gateways such as z.ai's `.../paas/v4/chat/completions`).
         url.to_string()
-    } else if url.ends_with("/v1") {
+    } else if versioned {
         format!("{url}/chat/completions")
     } else {
         format!("{url}/v1/chat/completions")
@@ -364,7 +365,7 @@ fn parse_sse_stream<R: Read>(
     }
 
     for tc in &tool_calls {
-        let parsed_input: Value = serde_json::from_str(&tc.arguments).unwrap_or(json!({}));
+        let parsed_input: Value = super::call_arguments(&tc.arguments);
         let input_for_event = parsed_input.clone();
         content.push(ContentBlock::ToolUse {
             id: tc.id.clone(),
@@ -458,8 +459,9 @@ mod tests {
         assert_eq!(normalize_base_url("http://localhost:11434/v1"), "http://localhost:11434/v1/chat/completions");
         // Non-`/v1` gateways: an explicit completions path is respected as-is.
         assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4/chat/completions"), "https://api.z.ai/api/coding/paas/v4/chat/completions");
-        // A versioned base without a completions path still gets `/v1/chat/completions`.
-        assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4"), "https://api.z.ai/api/coding/paas/v4/v1/chat/completions");
+        assert_eq!(normalize_base_url("https://example.com/vllm"), "https://example.com/vllm/v1/chat/completions");
+        // So is a base with a version of its own, and a name that only begins with a v is none.
+        assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4"), "https://api.z.ai/api/coding/paas/v4/chat/completions");
     }
 
     #[test]
