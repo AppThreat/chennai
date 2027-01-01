@@ -27,6 +27,15 @@ inputs:
   upload:
     description: Send the findings to code scanning. Needs the permission security-events write. Skipped in pull requests from forks, which do not get it.
     default: 'true'
+  fuzz:
+    description: Also run the fuzz targets that the project has in its repository. In a pull request, only those whose code it changes. This executes code of the project, in a container without a network.
+    default: 'false'
+  fuzz-seconds:
+    description: The seconds of inputs for all fuzz targets together.
+    default: '120'
+  fuzz-image:
+    description: The container image to build and fuzz in. Empty takes an official image for the language, such as golang:1.27.
+    default: ''
   version:
     description: The version of the npm package @appthreat/chennai to install.
     default: '2'
@@ -67,6 +76,19 @@ runs:
         SCAN_BASELINE: ${{ inputs.baseline }}
         SCAN_RULES: ${{ inputs.rules }}
         SCAN_EXECUTABLE: ${{ inputs.executable }}
+    - name: Fuzz
+      id: fuzz
+      if: inputs.fuzz == 'true'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ci/scan-action.sh" fuzz
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_BASE: ${{ github.event.pull_request.base.sha }}
+        SCAN_CHANGED_ONLY: ${{ inputs.changed-only }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+        SCAN_EXECUTABLE: ${{ inputs.executable }}
+        FUZZ_SECONDS: ${{ inputs.fuzz-seconds }}
+        FUZZ_IMAGE: ${{ inputs.fuzz-image }}
     # An empty result of a failed scan would close the alerts that are open.
     - name: Send the findings to code scanning
       if: inputs.upload == 'true' && (steps.scan.outputs.status == '0' || steps.scan.outputs.status == '1') && github.event.pull_request.head.repo.fork != true
@@ -79,4 +101,5 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/ci/scan-action.sh" result
       env:
         SCAN_STATUS: ${{ steps.scan.outputs.status }}
+        FUZZ_STATUS: ${{ steps.fuzz.outputs.status }}
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
