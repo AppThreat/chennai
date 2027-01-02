@@ -431,6 +431,9 @@ fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Foun
         let slowest = runs.iter().map(|(r, _)| r.milliseconds).max().unwrap_or(0);
         found.summary = format!("slow, and not a hang: it ended after {slowest} ms");
     }
+    if verdict == Verdict::Confirmed && filling(ran) {
+        found.summary.push_str(&format!(", and holds {} MB by then", ran.kilobytes / 1024));
+    }
     if !ran.signature.is_empty() {
         found.signature = ran.signature.clone();
     }

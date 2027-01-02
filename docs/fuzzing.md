@@ -159,7 +159,7 @@ Ctrl-C, `pause` and a crash of the machine leave a run that `resume` continues.
 
 The container has 2 processors and 256 processes. A build may use 6144 MB of memory. Builds are in the cache folder and not in the project, where a scan would read them as more code. A run does not start, or ends, when less than 5 GB of disk is free. Building and judging come on top of `--time`.
 
-Memory is reported when one input takes more than 256 MB and more than a thousand times its own size. Writes are reported when one input makes the program write a file of more than 64 MB, or fill the space that the container has, as an archive can that unpacks to far more than it holds.
+Memory is reported when one input takes more than 256 MB and more than a thousand times its own size. An input that is still running when the time is up counts as a hang, and the result says how much memory it holds when that is more than 512 MB. Writes are reported when one input makes the program write a file of more than 64 MB, or fill the space that the container has, as an archive can that unpacks to far more than it holds.
 
 ## The container
 
@@ -183,7 +183,7 @@ fuzz-821821a9  Panic in labels.Parse on a damaged input (confirmed)
 
 That an input fails says nothing about who can send it, or whether the harness uses the code as the project does. So each confirmed result gets a refuter: a model in a conversation of its own, which is given the input, the harness and what the analysis knows, and has to try to disprove that the result matters for [the attacker in question](#who-the-attacker-is). It is not told why anyone believes the result. Its answer is one of these:
 
-- **upheld**: it found no reason against the result. It has to name the line where the input of this attacker comes in, and chennai checks that the line exists.
+- **upheld**: it found no reason against the result. It has to name the line where the input of this attacker comes in, and chennai checks that the line exists. For an exception it also has to name the place that catches it, or the last caller when nobody does, because a program that reports one bad file and goes on with the others has dealt with it.
 - **refuted**: the harness uses the code as nobody else does, the input comes only from someone who is trusted, whoever can send it may do all that anyway, a check stops it on the way, the behavior is meant to be so, or the code does not run. It has to cite the code that shows it.
 - **not assessed**: neither could be shown.
 
