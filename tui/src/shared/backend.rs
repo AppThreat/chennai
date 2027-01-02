@@ -167,6 +167,27 @@ pub trait Backend: Send + Sync {
             roots: Vec::new(),
         })
     }
+    /// The full names that `file` of the project imports or uses, each with its first line.
+    fn names_in(&self, file: &str) -> Vec<(String, i64)> {
+        let _ = file;
+        Vec::new()
+    }
     /// Clone this backend into a new boxed trait object.
     fn clone_box(&self) -> Box<dyn Backend>;
+}
+
+/// The names of `lists`, each below its key, that stand in `file` by the `place` of an entry.
+pub fn names(file: &str, root: &str, lists: [(&Value, &str); 2], place: impl Fn(&Value) -> (String, i64)) -> Vec<(String, i64)> {
+    let mut out: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for (list, key) in lists {
+        for entry in list.as_array().into_iter().flatten() {
+            let (Some(name), (at, line)) = (entry[key].as_str(), place(entry)) else { continue };
+            // Most entries are of other files, and that costs no look at the disk.
+            if at.replace('\\', "/").ends_with(file) && crate::agent::fingerprint::relative_file(Some(root), &at) == file {
+                let first = out.entry(name.to_string()).or_insert(line);
+                *first = line.min(*first);
+            }
+        }
+    }
+    out.into_iter().collect()
 }

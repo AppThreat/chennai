@@ -76,6 +76,11 @@ impl Backend for RusiCtx {
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         crate::views::rusi(&self.report.report, view)
     }
+    fn names_in(&self, file: &str) -> Vec<(String, i64)> {
+        let report = &self.report.report;
+        let place = |v: &Value| (v["position"]["filename"].as_str().unwrap_or_default().to_string(), v["position"]["line"].as_i64().unwrap_or(0));
+        crate::shared::backend::names(file, &self.source_root, [(&report["imports"], "path"), (&report["usages"], "name")], place)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 

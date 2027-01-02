@@ -274,11 +274,44 @@ pub fn open(ctx: &mut AgentCtx, project: &Path, engine: Option<&str>, file: &str
             facts.missing.push(format!("the use of packages is not known: {why}"));
             Vec::new()
         })
+    } else if let Some(backend) = ctx.backend.as_ref().filter(|_| !file.is_empty()) {
+        let bom = crate::startup::existing_bom(project, &crate::shared::places::reports(project));
+        let purls: Vec<&str> = bom.components.iter().map(|c| c.purl_display()).collect();
+        backend.names_in(file).iter().filter_map(|(name, line)| use_of(name, *line, file, &purls)).collect()
     } else {
         Vec::new()
     };
     facts.told = told(of(&reach, file, function), &uses, file, function);
     facts
+}
+
+/// The use of a package that the full name of something in Go or Rust stands for. The SBOM knows the package
+/// and its version, and what it does not name is of the project or of the language.
+fn use_of(name: &str, line: i64, file: &str, purls: &[&str]) -> Option<Use> {
+    let (purl, rest) = purls
+        .iter()
+        .filter_map(|purl| {
+            let package = purl.split(['?', '#']).next()?.rsplit_once('@').map_or(*purl, |(p, _)| p);
+            let rest = if let Some(module) = package.strip_prefix("pkg:golang/") {
+                name.strip_prefix(module).filter(|r| r.is_empty() || r.starts_with(['/', '.']))?
+            } else {
+                let of_crate = package.strip_prefix("pkg:cargo/")?.replace('-', "_");
+                name.strip_prefix(of_crate.as_str()).filter(|r| r.is_empty() || r.starts_with("::"))?
+            };
+            Some((*purl, rest))
+        })
+        // A module can lie below another one.
+        .min_by_key(|(_, rest)| rest.len())?;
+    Some(Use {
+        file: file.into(),
+        line,
+        method: String::new(),
+        module: String::new(),
+        path: rest.trim_start_matches(['/', '.', ':']).into(),
+        kind: String::new(),
+        builtin: false,
+        purl: Some(purl.into()),
+    })
 }
 
 /// What is known of a function, as lines.
@@ -356,6 +389,21 @@ mod tests {
         let said = told(Some(known), &[used("lib/a.js::program:parse", "yaml"), used("other", "tar")], "lib/a.js", "parse");
         assert!(said.contains("It reaches execSync (os-command) at lib/b.js:7"), "{said}");
         assert!(said.contains("pkg:npm/yaml@1.0.0: load (in parse, line 4)") && said.contains("pkg:npm/tar@1.0.0: load"), "{said}");
+    }
+
+    #[test]
+    fn a_name_in_go_or_rust_stands_for_a_package_of_the_sbom() {
+        let purls = ["pkg:golang/golang.org/x/mod@v0.24.0", "pkg:golang/golang.org/x/mod/sub@v1.0.0", "pkg:cargo/serde-json@1.0.1?x=y"];
+        let of = |name: &str| use_of(name, 3, "a", &purls).map(|u| (u.purl.unwrap(), u.path));
+        let is = |purl: &str, path: &str| Some((purl.to_string(), path.to_string()));
+        assert_eq!(of("golang.org/x/mod/modfile.Parse"), is(purls[0], "modfile.Parse"));
+        assert_eq!(of("golang.org/x/mod/sub"), is(purls[1], ""));
+        assert_eq!(of("serde_json::from_str"), is(purls[2], "from_str"));
+        for other in ["golang.org/x/modern", "serde_json_other::x", "std::fs::read", "os.ReadFile"] {
+            assert_eq!(of(other), None);
+        }
+        let said = told(None, &[use_of("serde_json::from_str", 3, "a", &purls).unwrap()], "a", "parse");
+        assert!(said.contains("pkg:cargo/serde-json@1.0.1?x=y: from_str"), "{said}");
     }
 
     #[test]

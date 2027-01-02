@@ -390,6 +390,21 @@ fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &H
     Ok(prepared)
 }
 
+/// What the model starts from, for the person: the first facts, and how many there are.
+fn told_lines(told: &str, source: &str) -> Vec<String> {
+    const SHOWN: usize = 8;
+    let facts: Vec<&str> = told.lines().collect();
+    if facts.is_empty() {
+        return vec!["The analysis says nothing of this function, so the model has the code and its tools only.".into()];
+    }
+    let mut out = vec![format!("The model starts from what {source} and the SBOM say:")];
+    out.extend(facts.iter().take(SHOWN).map(|f| format!("  {}", chennai::views::one_line(&agent::markdown::clip(&agent::markdown::visible(f), 180)))));
+    if facts.len() > SHOWN {
+        out.push(format!("  and {} more", facts.len() - SHOWN));
+    }
+    out
+}
+
 fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: bool) -> Outcome {
     let prepared = if let Some(program) = how.program {
         if !chennai::fuzz::spec::is_name(asked) {
@@ -423,6 +438,14 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
                 };
                 for missing in &facts.missing {
                     say(&format!("Not known: {}", agent::markdown::visible(missing)));
+                }
+                let source = if how.from.slices.is_some() {
+                    "the slices"
+                } else {
+                    ctx.backend.as_ref().map_or("atom", |b| b.backend_name())
+                };
+                for line in told_lines(&facts.told, source) {
+                    say(&line);
                 }
                 if ctx.cancel.load(Ordering::Relaxed) {
                     processes::exit(130);

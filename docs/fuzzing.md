@@ -62,6 +62,8 @@ atom reachables -l js --bom-file bom.json -o app.atom -s slices.json .
 chennai fuzz targets --slices slices.json
 ```
 
+Before a model is asked, `prepare` prints what it starts from: where input enters, which calls it reaches, and the packages of the SBOM that the file uses. golem and rusi read the dependencies from this machine only. When one is missing, chennai says so and names the command that gets it, such as `cargo fetch`, and the model then has only the text of the project.
+
 `prepare` takes `--slices` too. `--no-analysis` skips all of this, and the model then has only the text of the project.
 
 ## Preparing a target
