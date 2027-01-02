@@ -564,6 +564,7 @@ impl Bench {
     }
 
     /// Run each file by itself, `times` times. With each goes the name that the reader gets, or none.
+    #[allow(clippy::too_many_arguments)]
     pub fn each(
         &self,
         files: &[(String, String)],

@@ -884,7 +884,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         }
         "atom_package_uses" => wrap_result(call_id, package_uses(env, input)),
         name if crate::fuzz::client::is_tool(name) => {
-            let project = std::path::PathBuf::from(source_root_path(env));
+            let project = source_root_path(env);
             wrap_result(call_id, crate::fuzz::client::call(&project, env.fuzz, name, input, env.findings.map(|f| &**f)))
         }
         "bom_query" => bom_query_dispatch(env, call_id, input),
