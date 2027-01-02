@@ -176,7 +176,7 @@ def check_binary(binary):
         problems.append("no command was found to check")
 
     request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
-    listed = subprocess.run([binary, "mcp", "--allow-exploits"], input=request, capture_output=True, text=True, timeout=30, check=True)
+    listed = subprocess.run([binary, "mcp", "--allow-exploits", "--allow-fuzz"], input=request, capture_output=True, text=True, timeout=30, check=True)
     tools = {tool["name"]: tool["inputSchema"]["properties"] for tool in json.loads(listed.stdout)["result"]["tools"]}
     known = set(tools) | {key for properties in tools.values() for key in properties}
     prefix = f"mcp__plugin_{NAME}_{NAME}__"

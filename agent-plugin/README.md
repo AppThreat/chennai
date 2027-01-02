@@ -24,6 +24,7 @@ Install chennai first, with `npm install -g @appthreat/chennai` or another way f
 | `chennai-concurrency` | Races, locks and repeated requests |
 | `chennai-memory-safety` | C, C++ and unsafe borders |
 | `chennai-dos` | Input that exhausts a service |
+| `chennai-fuzz` | Running a reader of files or packets with damaged input, in a container |
 | `chennai-malicious-code` | Backdoors and planted code |
 | `chennai-indicators` | Is this project affected by a report or advisory? |
 | `chennai-prove` | Is this one claim true? |
@@ -68,6 +69,7 @@ Use one of the two ways and not both, or the skills are there twice. Any other c
 - `--allow-dir DIR` allows projects in another directory, and can be repeated. It replaces the default.
 - `--allow-analysis` lets the agent start scans, analyzers and BOM tools. They write `.chen/` into the project, and an `app.atom` for the languages that atom covers. Without it, run `chennai analyze` on the project yourself.
 - `--allow-exploits` lets the agent prove a recorded finding with `prove_finding`, `prove_bypass` and `prove_access`: its test runs in a container without a network, with the project read-only. `--exploit-image NAME` names the one image; without it, an official image that is present is used.
+- `--allow-fuzz` lets the agent write fuzz targets and run them with `fuzz_prepare`, `fuzz_run` and `fuzz_stop`, review what fails with `fuzz_review` and write it up with `fuzz_advisory`: the code of the project runs in a container without a network, with the project read-only. Listing targets and reading results needs no option.
 - `--allow-eval` lets the agent evaluate free expressions. These run in a full Scala REPL and can do anything your account can, so do not use it on a project you do not trust.
 
 The plugin sends nothing anywhere. What the tools return becomes part of the conversation with your agent's model.

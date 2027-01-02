@@ -118,6 +118,21 @@ pub(crate) fn merge_findings(root: &Path, findings: &[Value]) -> Result<(), Stri
     seal::write(&path, &json).map_err(|e| format!("write findings: {e}"))
 }
 
+/// Take those out that `gone` names, which a later run showed to be repaired.
+pub(crate) fn drop_findings(root: &Path, gone: impl Fn(&Value) -> bool) -> Result<(), String> {
+    let path = folder(root).join("findings.json");
+    seal::refuse_links(&path)?;
+    let _one_change = seal::lock(&path);
+    let Some(mut all) = seal::read(&path).and_then(|c| serde_json::from_str::<Vec<Value>>(&c).ok()) else { return Ok(()) };
+    let before = all.len();
+    all.retain(|f| !gone(f));
+    if all.len() == before {
+        return Ok(());
+    }
+    let json = serde_json::to_string_pretty(&all).map_err(|e| format!("serialize findings: {e}"))?;
+    seal::write(&path, &json).map_err(|e| format!("write findings: {e}"))
+}
+
 impl AgentCtx {
     pub(crate) fn run_state(&self) -> RunState {
         self.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state.clone()

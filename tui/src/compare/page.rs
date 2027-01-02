@@ -243,7 +243,7 @@ impl App {
         };
         let reports = reports_dir.to_path_buf();
         let page = self.page_reading(reports_dir, move || read(&reports, chosen));
-        (self.compare, self.review) = (Some(Box::new(page)), None);
+        (self.compare, self.review, self.fuzz) = (Some(Box::new(page)), None, None);
         self.status.clear();
     }
 

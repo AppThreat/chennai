@@ -4,10 +4,11 @@
 pub const FILES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/plugin_files.rs"));
 
 const SKILLS: &str = "agent-plugin/skills/";
-const REFERENCES: [(&str, &str); 3] = [
+const REFERENCES: [(&str, &str); 4] = [
     ("reference/safety.md", "agent-plugin/reference/safety.md"),
     ("reference/proofs.md", "agent-plugin/reference/proofs.md"),
     ("reference/tools.md", "agent-plugin/reference/tools.md"),
+    ("reference/fuzzing.md", "agent-plugin/reference/fuzzing.md"),
 ];
 
 pub fn file(name: &str) -> &'static str {
@@ -34,7 +35,12 @@ pub fn as_prompt(name: &str) -> String {
     // The line that sends the reader to the pages goes, and a step that names one means the text.
     let steps: Vec<&str> = steps.lines().filter(|line| !line.starts_with("Read [../../reference/")).collect();
     let proofs = "[../../reference/proofs.md](../../reference/proofs.md)";
-    let steps = steps.join("\n").replace(proofs, "\"Prove a finding by running it\" above");
-    let pages = REFERENCES.map(|(_, long)| file(long).trim());
+    let fuzzing = "[../../reference/fuzzing.md](../../reference/fuzzing.md)";
+    let steps = steps.join("\n");
+    let fuzzes = steps.contains("reference/fuzzing.md");
+    let steps = steps.replace(proofs, "\"Prove a finding by running it\" above").replace(fuzzing, "\"Fuzzing with chennai\" below");
+    // A page that only one skill needs is not sent with the others.
+    let pages = REFERENCES.iter().filter(|(short, _)| fuzzes || *short != "reference/fuzzing.md");
+    let pages: Vec<&str> = pages.map(|(_, long)| file(long).trim()).collect();
     format!("{}\n\n{}", steps.trim(), pages.join("\n\n"))
 }

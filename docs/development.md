@@ -16,6 +16,9 @@
 # Engine native image (requires GraalVM, atom mode only)
 bash ci/native-image.sh
 
+# The program that runs inside the containers of chennai fuzz (optional, for Linux on both processors)
+bash ci/fuzz-runner.sh
+
 # TUI (required for all modes)
 (cd tui && cargo build --release)
 
@@ -25,6 +28,14 @@ bash ci/native-image.sh
 # Rusi (for Rust mode development, optional)
 (cd /path/to/rusi && cargo build --release -p rusi-cli)
 ```
+
+`ci/fuzz-runner.sh` adds two Rust targets with `rustup` and puts the two programs into `fuzz-runner/dist`, from where the build of `tui` takes them into chennai. Without them chennai builds, and `chennai fuzz run` says that they are missing. The tests that fuzz samples with planted defects in containers are ignored by default, because they need docker and the images of the languages, which `docs/fuzzing.md` names:
+
+```
+(cd tui && cargo test --test fuzz -- --include-ignored --test-threads=2)
+```
+
+Each test fuzzes for a few seconds, which is too little when all of them share the processors.
 
 ## Native image metadata
 

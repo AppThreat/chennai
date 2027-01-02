@@ -233,6 +233,21 @@ pub fn unless_refused(atom: PathBuf) -> Result<PathBuf, String> {
 /// * `language` — Source language identifier (e.g. `"js"`, `"py"`, `"all"`)
 /// * `reports` — The reports folder of the project, where its BOM is looked for first
 pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, reports: &Path) -> Result<PathBuf, String> {
+    generate(source_dir, output_path, language, reports, None)
+}
+
+/// The same with `atom reachables`, which also writes to `slices` where tagged input gets to. That needs the
+/// SBOM: packages give the tags to what is called of them.
+pub fn generate_with_reachables(source_dir: &Path, output_path: &Path, language: &str, reports: &Path, slices: &Path) -> Result<(), String> {
+    let work = run::temp_dir("slices").map_err(|e| e.to_string())?;
+    let made = work.path().join("reachables.json");
+    generate(source_dir, output_path, language, reports, Some(&made))?;
+    // atom writes none when it found no flow.
+    let text = std::fs::read_to_string(&made).unwrap_or_else(|_| "[]".into());
+    crate::agent::seal::write(slices, &text).map_err(|e| format!("{}: {e}", slices.display()))
+}
+
+fn generate(source_dir: &Path, output_path: &Path, language: &str, reports: &Path, slices: Option<&Path>) -> Result<PathBuf, String> {
     let atom_bin = find_atom()?;
 
     // In a sandbox atom is not given the project itself to write to, so an atom that belongs in its
@@ -243,7 +258,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
     {
         let work = run::temp_dir("atom").map_err(|e| format!("no folder for atom: {e}"))?;
         let staged = work.path().join(ATOM_FILENAME);
-        let made = generate_atom(source_dir, &staged, language, reports);
+        let made = generate(source_dir, &staged, language, reports, slices);
         // The report of what was left out is there also when no atom is.
         for (from, to) in [(left_out_path(&staged), left_out_path(output_path)), (staged, output_path.to_path_buf())] {
             if from.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -268,6 +283,11 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
     let _ = std::fs::create_dir(&place.state);
     let run = || -> Result<(), String> {
         let mut command = Launch::new(Tool::Atom, &atom_bin);
+        // The name of the command comes before every option.
+        if let Some(slices) = slices {
+            command.arg("reachables").arg("--slice-outfile").arg(slices);
+            command.writes(slices.parent().unwrap_or(slices));
+        }
         let (output, report) = (output_path, left_out_path(output_path));
         for old in [output, &report] {
             if old.symlink_metadata().is_ok() {
@@ -284,7 +304,10 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
         // atom would start sbt or Maven, which run code that the project names and use the network.
         command.arg("--no-build-tools");
         let _cache = super::atom_cache::give(&mut command, source_dir)?;
-        command.args(["--with-data-deps", "--language", language, "--parse-report"]).arg(&report);
+        if slices.is_none() {
+            command.arg("--with-data-deps");
+        }
+        command.args(["--language", language, "--parse-report"]).arg(&report);
         command.unfinished(output).unfinished(&report);
         command.arg("--output").arg(output).arg(source_dir);
         let (status, cause) = watched(command)?;

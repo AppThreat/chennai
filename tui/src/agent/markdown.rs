@@ -232,6 +232,14 @@ fn locations(out: &mut String, f: &Finding, sinks: usize) {
 
 /// What a weakness of this kind usually lets an attacker do.
 pub fn impact(cwe: Option<&str>) -> &'static str {
+    match cwe.unwrap_or_default() {
+        "CWE-129" | "CWE-248" | "CWE-617" | "CWE-674" | "CWE-476" | "CWE-369" => return "Crafted input can end the program.",
+        "CWE-835" => return "Crafted input can keep the program busy without an end.",
+        "CWE-789" => return "A small input can take so much memory that the program is ended.",
+        "CWE-755" => return "A result can be incomplete or wrong, and nobody is told.",
+        "CWE-436" => return "Two readers understand the same input differently, so a check in one says nothing about the other.",
+        _ => {}
+    }
     match cwe.map(cwe_family).unwrap_or_default().as_str() {
         "command-injection" => "Input that reaches the sink can run commands on the host.",
         "sql-injection" => "Input that reaches the sink can change the database statement.",
@@ -276,7 +284,7 @@ pub fn review_words(f: &Finding) -> String {
     }
 }
 
-fn ground_words(ground: RefutationGround) -> &'static str {
+pub(crate) fn ground_words(ground: RefutationGround) -> &'static str {
     match ground {
         RefutationGround::Sanitized => "the input is sanitized",
         RefutationGround::Authorized => "access is checked",
@@ -285,6 +293,8 @@ fn ground_words(ground: RefutationGround) -> &'static str {
         RefutationGround::TrustedInput => "the input is trusted",
         RefutationGround::Duplicate => "duplicate",
         RefutationGround::OutOfScope => "out of scope",
+        RefutationGround::HarnessMisuse => "the harness uses the code as the project does not",
+        RefutationGround::Intended => "it is meant to be so",
     }
 }
 
@@ -297,6 +307,9 @@ pub fn reproduction_words(f: &Finding) -> &'static str {
         }
         Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Access) => {
             "reproduced in a sandbox, by an access proof"
+        }
+        Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Input) => {
+            "reproduced in a sandbox, by an input that makes the program fail"
         }
         Some(ReproductionState::Reproduced) => "reproduced in a sandbox",
         Some(ReproductionState::NotReproduced) => {
@@ -695,6 +708,29 @@ pub fn inline(text: &str) -> String {
     let lower = out.to_ascii_lowercase();
     for (at, _) in lower.match_indices("www.").collect::<Vec<_>>().into_iter().rev() {
         out.insert(at + 3, BREAK);
+    }
+    out
+}
+
+/// Untrusted text as one line of prose, in which names between backticks stay code.
+pub fn prose(text: &str) -> String {
+    let line = one_line(text);
+    // A name without an end, or a longer run of backticks, could take the text after it along.
+    if line.contains("``") || line.matches('`').count() % 2 == 1 {
+        return inline(&line);
+    }
+    let mut out = String::with_capacity(line.len());
+    for (at, part) in line.split('`').enumerate() {
+        if at % 2 == 1 {
+            out.push_str(&code_span(part));
+            continue;
+        }
+        // `inline` has no spaces at its ends, and those beside the code are wanted.
+        let space = |there: bool| if there { " " } else { "" };
+        let words = inline(part);
+        out.push_str(space(part.starts_with(' ')));
+        out.push_str(&words);
+        out.push_str(space(part.ends_with(' ') && !words.is_empty()));
     }
     out
 }

@@ -13,6 +13,7 @@ pub mod explore;
 pub mod export;
 pub mod files;
 pub mod findings;
+pub mod fuzz;
 pub mod graph;
 pub mod comparison;
 pub mod review;
@@ -473,6 +474,7 @@ impl State {
         self.follow_starts(tx);
         self.take_past();
         self.follow_compare(tx);
+        self.follow_fuzz();
         if changed {
             self.refresh();
         }

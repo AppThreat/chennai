@@ -426,7 +426,7 @@ fn run(
 ) -> SubAgentResult {
     let role = parse_frontmatter(role);
     let limits = Limits { max_turns: role.max_turns.unwrap_or(12), max_tokens: Some(budget) };
-    let isolated = Isolated { system: &role.body, tools, effort: role.effort.clone(), answer_tools: answers, dispatch };
+    let isolated = Isolated { system: &role.body, tools, effort: role.effort.clone(), answer_tools: answers, dispatch, heard: None };
     run_subagent_with(ctx, name, seed, limits, Some(isolated))
 }
 

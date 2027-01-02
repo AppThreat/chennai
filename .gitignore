@@ -40,3 +40,6 @@ wrapper/nodejs/downloaded-binaries/
 
 # Python
 __pycache__/
+
+# The helper of `chennai fuzz`, which ci/fuzz-runner.sh builds
+fuzz-runner/dist/

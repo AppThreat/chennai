@@ -17,6 +17,6 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 3. Look for limits that are missing: the size of the body, the page size, the number of files, timeouts on outbound calls, the size of queues and pools, and a cache whose key the caller chooses.
 4. Look for one request that stops everyone: a blocking call in an event loop, a lock held during slow work, an exception that ends the process.
 5. Use `flows` to show that input reaches the operation, and `guards` to look for a limit before it. Look for limits in the framework, the proxy and the configuration too.
-6. Call `report_finding` with the cost in terms of the input: "a body of 50 KB takes quadratic time in this loop". Measure a pattern or a function alone and with a time limit, and only after asking.
+6. Call `report_finding` with the cost in terms of the input: "a body of 50 KB takes quadratic time in this loop". Measure a pattern or a function alone and with a time limit, and only after asking. For a reader of files or packets, chennai-fuzz finds the input and measures the time and the memory in a container.
 
 Never load a running service to prove it. Without an amplification, or behind a login that only operators have, this is a robustness note.

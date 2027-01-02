@@ -8,6 +8,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo "==> Building engine (sbt stage)"
 (cd "$root/engine" && sbt -batch "clean; stage; scalafmt; testFull")
 
+echo "==> Building the helper of chennai fuzz"
+bash "$root/ci/fuzz-runner.sh"
+
 echo "==> Building TUI (cargo build --release)"
 (cd "$root/tui" && cargo clippy && cargo test && cargo build --release)
 

@@ -411,6 +411,7 @@ done
             findings: None,
             process_note: None,
             run: None,
+            fuzz: false,
         };
         let result = super::super::dispatch_tool(&env, "1", tool, &input);
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap_or_default();
@@ -545,6 +546,7 @@ done
             findings: None,
             process_note: None,
             run: None,
+            fuzz: false,
         };
         for tool in ["atom_trace_back", "atom_access_map"] {
             let result = super::super::dispatch_tool(&env, "1", tool, &json!({"name": "x"}));

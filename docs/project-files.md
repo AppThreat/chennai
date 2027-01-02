@@ -95,14 +95,18 @@ chennai session clear --all-projects  # the caches that projects share, and all 
 
 | Action | Removes | Keeps |
 | --- | --- | --- |
-| `clear` | atoms, slices, caches, tool logs, leftovers of ended runs | reports, audit state, decisions, notes |
-| `archive` | what `clear` removes, reports and audit state, after packing reports, state, decisions and notes into one file | decisions, notes |
-| `delete` | what `clear` removes, reports and audit state | decisions and notes, unless `--with-decisions` |
+| `clear` | atoms, slices, caches, tool logs, leftovers of ended runs, builds and kept inputs of fuzzing | reports, audit state, results of fuzzing, decisions, notes |
+| `archive` | what `clear` removes, reports, audit state and results of fuzzing, after packing reports, state, decisions and notes into one file | decisions, notes |
+| `delete` | what `clear` removes, reports, audit state and results of fuzzing | decisions and notes, unless `--with-decisions` |
 
 Decisions are what `chennai triage` recorded in `.chen/triage.json`, and notes are the remembered facts in
 `.chen/facts-memory/`. Every action takes `--dry-run` and `--json`. `delete` shows the list and asks first,
 and needs `--yes` without a terminal or with `--json`. The exit status is 1 when a file that was to go is
 still there.
+
+A [fuzz target](fuzzing.md#preparing-a-target) is a folder in `.chen/fuzz`, with its runs and results. Its
+build is in the cache folder, beside the cache of atom for the project. A harness that a person changed stays with every
+action, and so do the targets in `.chennai/fuzz`, which belong to the project.
 
 Facts in [git notes](memory.md) are not in `.chen`, and `chennai session` does not touch them.
 `chennai memory forget` and `purge` remove those.

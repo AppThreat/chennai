@@ -4,6 +4,7 @@ pub mod agent_pane;
 pub mod args;
 mod audit;
 pub mod commands;
+mod fuzz;
 pub mod gui;
 pub mod headless;
 mod memory;

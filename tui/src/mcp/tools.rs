@@ -6,7 +6,7 @@ use super::project::Project;
 use crate::agent::finding::Finding;
 use crate::agent::report::{self, ReportFormat, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
-use crate::agent::{self, dispatch_tool, review};
+use crate::agent::{self, dispatch_tool, mentor, review};
 use crate::evidence::Kind;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -100,6 +100,13 @@ pub fn definitions(options: &Options) -> Vec<Value> {
             }),
             &[],
             false,
+        ),
+        tool(
+            "help",
+            mentor::help_tool()["description"].as_str().unwrap_or_default(),
+            mentor::help_tool()["input_schema"]["properties"].clone(),
+            &["topic"],
+            true,
         ),
         tool("summary", "What the analysis holds: language, counts, entry points and gaps.", json!({}), &[], true),
         tool(
@@ -279,6 +286,12 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         tools.push(prove_tool("prove_bypass", agent::tools::run_bypass_tool()));
         tools.push(prove_tool("prove_access", agent::tools::run_access_tool()));
     }
+    for fuzz in crate::fuzz::client::tools(options.fuzz) {
+        let name = fuzz["name"].as_str().unwrap_or_default();
+        let required: Vec<&str> = fuzz["input_schema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let reads = matches!(name, "fuzz_targets" | "fuzz_results");
+        tools.push(tool(name, fuzz["description"].as_str().unwrap_or_default(), fuzz["input_schema"]["properties"].clone(), &required, reads));
+    }
     if options.eval {
         let mut evaluate = tool(
             "evaluate",
@@ -357,6 +370,10 @@ pub fn query_kinds(project: &Project) -> Vec<String> {
 
 pub fn run(project: &Project, name: &str, input: &Value) -> Result<String, String> {
     match name {
+        "help" => {
+            let source = mentor::Source::from(project.ctx.engine.is_some(), project.ctx.backend.as_ref().map(|b| b.backend_name()));
+            mentor::help(source, input).map(|text| own_names(&text))
+        }
         "package_uses" => package_uses(project, input),
         "bom_query" | "evidence_query" => dispatch(project, name, input.clone()),
         "report_finding" => report_finding(project, input),
@@ -406,6 +423,7 @@ fn own_names(text: &str) -> String {
         "dsl_eval" => "evaluate".into(),
         same => same.into(),
     };
+    let text = text.replace(mentor::HELP, "help").replace("atom_package_uses", "package_uses");
     let text = text.replace("atom_reaches {name:", "flows {sink:").replace(" (or atom_flows_through)", "");
     NAMES.replace_all(&text, own).into_owned()
 }

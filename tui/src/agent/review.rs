@@ -321,6 +321,7 @@ fn review_one(
             effort: role.effort.clone(),
             answer_tools: &["review_finding"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
 
@@ -835,6 +836,7 @@ pub(crate) mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 1_000_000,
+            fuzz: false,
         };
         (ctx, seen)
     }
@@ -1046,7 +1048,6 @@ pub(crate) mod tests {
             let seed = turn.seed();
             assert!(!seed.contains("FINDER-"), "{seed}");
             assert!(!seed.contains("PROJECT-ROLE") && !turn.system.contains("PROJECT-ROLE"));
-            assert_eq!(turn.messages.len(), 1);
             assert!(turn.system.starts_with("## Role: Refuter"), "{}", turn.system);
             assert!(!turn.system.contains("HOSTILE"));
             assert!(seed.contains("AND-HOSTILE-TEXT") && seed.matches("</threat-model>").count() == 1);
@@ -1062,7 +1063,9 @@ pub(crate) mod tests {
     fn tools_that_were_not_offered_do_not_run() {
         let script: Script = Box::new(|seen| {
             if seen.answered() {
-                assert!(seen.last().contains("not available here"), "{}", seen.last());
+                // The refusal comes first, and then the reminders that only the verdict counts.
+                let last = seen.last();
+                assert!(last.contains("not available here") || last.contains("without an answer"), "{last}");
                 return Reply::Say("done");
             }
             Reply::Call(

@@ -60,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
+    config.allow_fuzz = args.allow_fuzz;
     config.conversations &= !args.no_conversations;
     config.role_models = args.role_model.iter().cloned().collect();
     config.role_efforts = args.role_effort.iter().cloned().collect();
@@ -227,6 +228,7 @@ fn report_to(file: &Path, args: &Args) -> Result<(), Box<dyn std::error::Error>>
         Some(CliCommand::Scan { .. }) => "scan",
         Some(CliCommand::Audit { .. }) => "audit",
         Some(CliCommand::Patch { .. }) => "patch",
+        Some(CliCommand::Fuzz { .. }) => "fuzz",
         Some(CliCommand::Review { .. }) => "review",
         Some(CliCommand::MakeBom { .. }) => "bom",
         None if args.ask.is_some() => "question",

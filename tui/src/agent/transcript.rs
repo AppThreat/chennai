@@ -36,7 +36,9 @@ pub fn compaction_threshold(model: &str, configured: Option<usize>) -> usize {
         return tokens.max(1);
     }
     let is = |ids: &[&str]| ids.iter().any(|id| model.contains(id));
-    if is(&["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5", "claude-opus-4-1", "claude-3"]) {
+    if model.ends_with(super::provider::MILLION) {
+        600_000
+    } else if is(&["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5", "claude-opus-4-1", "claude-3"]) {
         // A window of 200k.
         120_000
     } else if is(&[
@@ -733,6 +735,8 @@ mod tests {
         assert_eq!(compaction_threshold("claude-opus-5-6", None), 600_000);
         assert_eq!(compaction_threshold("claude-haiku-4-5", None), 120_000);
         assert_eq!(compaction_threshold("llama3", None), 64_000);
+        assert_eq!(compaction_threshold("glm-5.3", None), 64_000);
+        assert_eq!(compaction_threshold("glm-5.3[1m]", None), 600_000);
         assert_eq!(compaction_threshold("claude-opus-5-6", Some(5000)), 5000);
     }
 

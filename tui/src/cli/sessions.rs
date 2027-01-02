@@ -3,6 +3,7 @@
 //! terminal does not take it and tmux passes it on.
 
 use chennai::hub::{Hub, Kind, Request, Start, parse_command};
+use chennai::fuzz::page::Job as Fuzz;
 use chennai::hub::workflow::Status;
 use chennai::keys;
 use chennai::projects::{Page, Places, Said};
@@ -286,7 +287,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
     requested(hub, view);
     let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| {
-        d.app.fix.is_none() && d.app.compare.is_none() && d.app.review.is_none()
+        d.app.fix.is_none() && d.app.compare.is_none() && d.app.review.is_none() && d.app.fuzz.is_none()
     });
     if closed && let Some(chosen) = view.fix_back.take() {
         view.over = Over::Workflows { chosen };
@@ -324,6 +325,7 @@ fn requested(hub: &mut Hub, view: &mut View) {
                 }));
             });
         }
+        Some(Request::Fuzz) => drop(open_fuzz(hub)),
         Some(Request::Projects) => show_projects(view),
         _ => {}
     }
@@ -421,6 +423,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         'c' => ask_review(hub, view),
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
+        'f' => drop(open_fuzz(hub)),
         'j' => open_workflows(hub, view),
         'v' => view.agent_pane = true,
         'k' => {
@@ -661,6 +664,12 @@ fn open_review(hub: &mut Hub, view: &mut View, folder: &Path, back: usize) {
     }
 }
 
+/// Show the fuzz targets and runs of the current project.
+fn open_fuzz(hub: &mut Hub) -> Option<()> {
+    let root = hub.current().map(|s| s.driver().and_then(|d| d.source_root()).map_or_else(|| s.path.clone(), PathBuf::from))?;
+    hub.with_current(|driver| driver.app.open_fuzz(&root.real_path().unwrap_or(root)))
+}
+
 /// Compare the run in `folder` with the one before it, and come back here afterwards.
 fn open_comparison(hub: &mut Hub, view: &mut View, folder: PathBuf, back: usize) {
     let shown = hub.with_current(|driver| {
@@ -706,6 +715,13 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
         // The paths of the patch are those of the project that the run was for.
         hub.switch_to(at);
         open_patches(hub, view, folder, &finding.title, back);
+        return;
+    }
+    // What one input did when it was tried again is only in the log.
+    let listed = !matches!(&kind, Kind::Fuzz(Fuzz::Repeat { .. } | Fuzz::Minimize { .. }));
+    if let (Kind::Fuzz(_), true, Some(at)) = (&kind, listed, hub.index_of(session)) {
+        hub.switch_to(at);
+        view.fix_back = open_fuzz(hub).map(|()| back);
         return;
     }
     if let (Kind::Review(_), Some(at)) = (&kind, hub.index_of(session)) {

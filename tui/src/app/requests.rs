@@ -95,6 +95,7 @@ impl App {
                         findings: None,
                         process_note: None,
                         run: None,
+                        fuzz: false,
                     };
                     env.package_uses().map_or_else(Outcome::Error, |uses| views::package_uses(&uses).into())
                 });

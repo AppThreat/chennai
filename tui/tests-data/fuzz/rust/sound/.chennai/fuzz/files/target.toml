@@ -1,0 +1,34 @@
+name = "files"
+language = "rust"
+about = "the reader of package lists"
+function = "parse_files"
+file = "src/lib.rs"
+
+[[case]]
+file = "control.bin"
+about = "a valid file with two pages"
+control = true
+
+[[case]]
+file = "folder-negative.bin"
+about = "an entry names the folder -1"
+
+[[case]]
+file = "page-loop.bin"
+about = "the second page names itself as the next page"
+
+[[case]]
+file = "folders-many.bin"
+about = "the number of folders is larger than the data"
+
+[[case]]
+file = "type-unknown.bin"
+about = "the second entry has a type that the reader does not know"
+
+[[case]]
+file = "page-outside.bin"
+about = "the first page is behind the end"
+
+[[case]]
+file = "short.bin"
+about = "the data ends in the last name"

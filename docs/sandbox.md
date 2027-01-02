@@ -112,7 +112,7 @@ is printed and does not mark a report.
 | `npm`, for `chennai setup` | it installs from the registry, which needs the network and write access to where programs are installed; it runs no script of a package |
 | `depscan vdb download`, for a scan with the network | it fetches the vulnerability database when you start such a scan; it is not given the project and starts in an empty folder |
 | `gh`, for `chennai review` | it needs the network and your login on GitHub, which no other program gets |
-| docker or podman | access to its socket is access to the machine, and `reproduce` isolates its containers itself |
+| docker or podman | access to its socket is access to the machine, and `reproduce` and `chennai fuzz` isolate their containers themselves: no network, no capabilities, nothing of your environment, a read-only file system and limits for memory, processes and time. A container of `chennai fuzz` writes only to its work folder ([the container](fuzzing.md#the-container)) |
 
 chennai itself is not wrapped either: it reads the project and, for the agent, talks to the model provider.
 It also runs safer-exec-rt, `go env` (to find the Go folders, when a profile needs them) and, to end programs,

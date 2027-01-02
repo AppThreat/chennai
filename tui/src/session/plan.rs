@@ -1052,7 +1052,7 @@ impl Plan {
             out.push_str(&format!("  leftover of an ended run, {}: {}\n", size(*bytes), path.display()));
         }
         for (path, bytes) in &self.atom_caches {
-            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
+            out.push_str(&format!("  cache of atom and builds of fuzzing, {}: {}\n", size(*bytes), path.display()));
         }
         let kept: Vec<(&Found, String)> = self.keep.iter().map(|(f, why)| (f, why.clone())).collect();
         if !kept.is_empty() {
@@ -1258,7 +1258,7 @@ impl Listing {
             out.push_str(&format!("  leftover of an ended run, {}: {}\n", size(*bytes), path.display()));
         }
         for (path, bytes) in &self.atom_caches {
-            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
+            out.push_str(&format!("  cache of atom and builds of fuzzing, {}: {}\n", size(*bytes), path.display()));
         }
         for (path, bytes) in &self.archives {
             out.push_str(&format!("  archive, {}: {}\n", size(*bytes), path.display()));
@@ -1284,7 +1284,7 @@ impl Listing {
             ));
         }
         for (path, bytes) in &self.atom_caches {
-            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
+            out.push_str(&format!("  cache of atom and builds of fuzzing, {}: {}\n", size(*bytes), path.display()));
         }
         for note in &self.notes {
             out.push_str(&format!("{note}\n"));
@@ -1304,7 +1304,7 @@ impl Listing {
                 row(&[g.class.name(), &g.files.to_string(), &size(g.bytes), &age(g.newest), owner(g.mine), &g.place])
             })
             .collect();
-        for (what, list) in [("leftover", &self.leftovers), ("cache of atom", &self.atom_caches), ("archive", &self.archives)] {
+        for (what, list) in [("leftover", &self.leftovers), ("cache of atom and builds of fuzzing", &self.atom_caches), ("archive", &self.archives)] {
             rows.extend(list.iter().map(|(p, b)| row(&[what, "1", &size(*b), "", "", &p.display().to_string()])));
         }
         let total = rows.len();

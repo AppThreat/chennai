@@ -81,6 +81,7 @@ impl State {
         }
         let new = Side::of_run(&run);
         self.workflows.review = None;
+        self.workflows.fuzz = None;
         self.workflows.compare = Some(Comparison {
             new: new.clone(),
             old: None,

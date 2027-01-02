@@ -71,8 +71,17 @@ jobs:
         run: (cd engine && sbt --server -batch testFull)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the program that runs inside the containers of chennai fuzz
+        run: bash ci/fuzz-runner.sh
       - name: Run Rust tests
-        run: (cd tui && cargo test) && (cd bench && cargo test)
+        run: (cd fuzz-runner && cargo test --locked) && (cd tui && cargo test) && (cd bench && cargo test)
+      # Docker of the runner is the one that most people on Linux have: files belong to the user there,
+      # which they do not on a Mac.
+      - name: Fuzz the sample in containers
+        run: |
+          docker pull --quiet golang:1.27
+          docker pull --quiet node:26
+          (cd tui && cargo test --test fuzz -- --include-ignored --test-threads=2 go_planted javascript_planted hostile fills_the_disk interrupted)
       - name: Check the coding-agent plugin
         run: |
           python3 ci/agent_plugin.py --check --chennai tui/target/debug/chennai
@@ -209,6 +218,8 @@ jobs:
         run: (cd engine && sbt --server -batch testFull)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the program that runs inside the containers of chennai fuzz
+        run: bash ci/fuzz-runner.sh
       - name: Run Rust tests
         run: (cd tui && cargo test)
       - name: Build engine native image + TUI
@@ -283,6 +294,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410  # v2.0.2
         with:
           cache: false
+      - name: Build the program that runs inside the containers of chennai fuzz
+        run: bash ci/fuzz-runner.sh
       - name: Run Rust tests
         run: (cd tui && cargo test)
       - uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406  # v2.2.1
@@ -389,6 +402,8 @@ jobs:
         run: (cd engine && sbt --server -batch testFull)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the program that runs inside the containers of chennai fuzz
+        run: bash ci/fuzz-runner.sh
       - name: Run Rust tests
         run: (cd tui && cargo test)
       - name: Build engine native image + TUI
@@ -497,6 +512,9 @@ jobs:
           exit $code
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the program that runs inside the containers of chennai fuzz
+        shell: bash
+        run: bash ci/fuzz-runner.sh
       - name: Run Rust tests
         shell: pwsh
         run: |
@@ -620,6 +638,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon0
+      - name: Build the program that runs inside the containers of chennai fuzz
+        run: bash ci/fuzz-runner.sh
       - name: Test
         env:
           CHENNAI_GUI_SHOTS: ${{ runner.temp }}

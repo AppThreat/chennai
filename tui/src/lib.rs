@@ -27,6 +27,7 @@ pub mod findings;
 pub mod fix;
 pub mod flows;
 pub mod flow_related;
+pub mod fuzz;
 pub mod highlight;
 pub mod hub;
 mod golem;

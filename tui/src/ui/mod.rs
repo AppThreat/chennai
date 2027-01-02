@@ -5,6 +5,7 @@ pub(crate) mod agent;
 mod bar;
 mod code;
 mod compare;
+mod fuzz;
 mod detail;
 pub(crate) mod draw;
 mod failure;
@@ -64,6 +65,7 @@ pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     // Drawn last, over the panels.
     fix::render(frame, app, theme, area);
     compare::render(frame, app, theme, area);
+    fuzz::render(frame, app, theme, area);
     review::render(frame, app, theme, area);
     palette::render(frame, app, theme);
     help::render(frame, app, theme);
@@ -368,6 +370,15 @@ mod tests {
             }
             app
         };
+        let fuzzed = |asks: bool| {
+            let mut app = bare();
+            let mut open = crate::app::fuzz_tests::page(&odd);
+            if asks {
+                crate::app::fuzz_tests::ask(&mut open, 9);
+            }
+            (app.fuzz, app.status) = (Some(Box::new(open)), odd.clone());
+            app
+        };
         let tree = |recorded: bool| {
             let part = |id: &str| serde_json::json!({"type": "library", "name": odd, "version": odd, "bom-ref": id});
             let needs = serde_json::json!([{"ref": "app", "dependsOn": ["a", "b"]}, {"ref": "a", "dependsOn": ["b"]}]);
@@ -391,7 +402,7 @@ mod tests {
         };
         let mut screens = [
             start(), flows(FlowPane::List), flows(FlowPane::Steps), explained(), found(), answered(), help(), triage(false),
-            triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true), tree(true), tree(false),
+            triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true), tree(true), tree(false), fuzzed(false), fuzzed(true),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
         for theme in [Theme::dark(), Theme::no_color()] {

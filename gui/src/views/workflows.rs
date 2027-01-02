@@ -148,6 +148,7 @@ fn starts(s: &State, k: &Kit) -> El {
         .child(small("Question...  q").on_press(|s: &mut State, tx: &mut Tx| s.ask_workflow(false, tx)).build(k).key("start-question"))
         .child(small("SBOM  b").on_press(|s: &mut State, tx: &mut Tx| { s.start_workflow(Start::Bom, tx); }).build(k).key("start-bom"))
         .child(small("Review...  e").on_press(|s: &mut State, tx: &mut Tx| s.ask_review(tx)).build(k).key("start-review"))
+        .child(small("Fuzz  f").on_press(|s: &mut State, tx: &mut Tx| s.open_fuzz(tx)).build(k).key("start-fuzz"))
 }
 
 fn list(s: &State, k: &Kit, width: f32) -> El {
@@ -371,7 +372,8 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
         out = out.child(timeline(k, &record.stages));
     }
     let going = workflow.is_some_and(|w| !w.status.is_over());
-    if going && !record.message.is_empty() {
+    // A fuzz run says last what came of it.
+    if (going || record.workflow == "fuzz") && !record.message.is_empty() {
         out = out.child(text(visible(&record.message)).key("run-message").font(k.ty.small).color(k.c.text_muted).w_full().wrap().max_lines(3));
     }
     out
@@ -386,13 +388,16 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     }
     let window = cx.window_size().0;
     let width = if window < 1000.0 { 220.0 } else { LIST };
+    if let Some(open) = &s.workflows.fuzz {
+        return super::fuzz::view(s, k, width, open);
+    }
     let mut out = col().key("workflows-page").w_full().h_full().min_h(0.0).padding(12.0).gap(10.0).child(starts(s, k));
     let body = match s.chosen_workflow() {
         None => super::common::empty(
             k,
             "workflows",
             "Nothing has run yet",
-            "A workflow is a run of chennai beside this window: a scan, an audit, a patch, a question, an SBOM or a review. It goes on while you look at other things.",
+            "A workflow is a run of chennai beside this window: a scan, an audit, a patch, a question, an SBOM, a review or a fuzz run. It goes on while you look at other things.",
         ),
         Some(item) => {
             let right = match &s.workflows.shown {
@@ -498,6 +503,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.workflows.review.is_some() {
         return super::review::key(s, ev, tx);
     }
+    if s.workflows.fuzz.is_some() {
+        return super::fuzz::key(s, ev, tx);
+    }
     let chosen = s.chosen_workflow();
     let workflow = match &chosen {
         Some(Item::Now(n)) => s.workflow(*n).map(|w| (w.number, w.status)),
@@ -551,6 +559,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "q" => s.ask_workflow(false, tx),
             "b" => { s.start_workflow(Start::Bom, tx); }
             "e" => s.ask_review(tx),
+            "f" => s.open_fuzz(tx),
             "l" => chosen.into_iter().for_each(|item| s.open_log(item)),
             "v" => {
                 let partial = |item: &Item| run_of(s, item).is_some_and(|(run, _)| run.status == Status::Partial.words());

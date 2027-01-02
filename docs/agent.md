@@ -25,11 +25,13 @@ Free text input (without a slash) is also routed to the agent for ad hoc questio
 
 The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
 
-Atom mode (23 tools): atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_trace_back, atom_access_map, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+`analysis_help` explains the analysis of the project to the model: which question to ask first, what the fields and tags of the slices mean, how to judge a path, what to look for at each kind of dangerous call, and how to find a check of access that is missing, which no data flow shows. When an agent reads and searches text for a while although the analysis could answer, chennai adds a hint to the answer of its last call, at most twice in a conversation.
 
-Rust mode (15 tools): rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+Atom mode (24 tools): analysis_help, atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_trace_back, atom_access_map, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
-Go mode: golem_summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show).
+Rust mode (16 tools): analysis_help, rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+
+Go mode: analysis_help, golem_summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show).
 
 Kotlin mode: kosi_summary, kosi_query, kosi_callgraph, kosi_flows, kosi_sources, kosi_sinks, kosi_endpoints, kosi_crypto, kosi_detail, plus the shared tools.
 

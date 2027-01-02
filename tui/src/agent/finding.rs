@@ -57,6 +57,8 @@ pub enum Origin {
     Rules,
     /// An audit or another agent, and the rules do not have it.
     Agent,
+    /// A fuzz run, which made the code fail.
+    Fuzz,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

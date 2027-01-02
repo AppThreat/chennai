@@ -218,7 +218,7 @@ impl State {
     /// Open the review that the run of `item` left.
     pub fn open_review(&mut self, item: &Item) {
         if let Some(folder) = self.folder_of(item) {
-            self.workflows.compare = None;
+            (self.workflows.compare, self.workflows.fuzz) = (None, None);
             self.read_review(folder);
         }
     }

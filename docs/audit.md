@@ -348,3 +348,7 @@ too. The project's own tests run only with `--test-command`, with a shell and ou
 run code of the project, for at most `--test-timeout` seconds (600 by default). Keys of the model provider are not passed on to them. When the project has a file
 `.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
 status 1 when no patch is verified or reviewed. Read every patch before you use it.
+
+For a result of [fuzzing](fuzzing.md#fixing), `--allow-fuzz` tries each patch in a container with the input that failed,
+all earlier inputs, a new run of a minute and the regression test that the patch brings. Without the option none of
+this runs, and the patch is only reviewed.

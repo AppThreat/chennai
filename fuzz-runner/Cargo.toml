@@ -1,0 +1,30 @@
+# The part of `chennai fuzz` that runs inside the container: it changes inputs, runs the program under
+# test and says how each run ended. It is built as a static program for Linux by ci/fuzz-runner.sh. The
+# library is also used by ../tui, so that both read a stack trace in the same way.
+[workspace]
+
+[package]
+name = "chennai-fuzz-runner"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+
+[lib]
+name = "chennai_fuzz"
+path = "src/lib.rs"
+
+[[bin]]
+name = "chennai-fuzz-runner"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

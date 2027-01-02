@@ -15,6 +15,7 @@ mod explainer;
 mod explore;
 mod flows;
 mod front_door;
+mod fuzz;
 mod graph;
 mod look;
 mod projects;

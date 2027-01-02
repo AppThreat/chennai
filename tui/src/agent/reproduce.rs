@@ -598,6 +598,7 @@ fn reproduce_one(
             effort: role.effort.clone(),
             answer_tools: &PROOF_TOOLS,
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
     if latest.is_none() {

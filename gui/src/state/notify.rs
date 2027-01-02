@@ -105,6 +105,7 @@ fn ended(w: &Workflow) -> Option<String> {
         Kind::Question(_) => "Question",
         Kind::Bom => "SBOM",
         Kind::Review(_) => "Review",
+        Kind::Fuzz(_) => "Fuzz",
     };
     let how = match w.status {
         Status::Done => "done",
@@ -112,7 +113,7 @@ fn ended(w: &Workflow) -> Option<String> {
         Status::Failed => "failed",
         _ => return None,
     };
-    let counts = matches!(w.kind, Kind::Scan | Kind::Audit { .. }) && w.status != Status::Failed;
+    let counts = matches!(w.kind, Kind::Scan | Kind::Audit { .. } | Kind::Fuzz(_)) && w.status != Status::Failed;
     let found = if counts { format!(", {}", counted(w.record.findings, "finding")) } else { String::new() };
     Some(format!("{kind} {how}{found}"))
 }
@@ -258,7 +259,7 @@ impl State {
         }
         self.visit(target.page, tx);
         if let Some(run) = target.run.filter(|n| self.workflow(*n).is_some()) {
-            self.workflows.compare = None;
+            (self.workflows.compare, self.workflows.fuzz) = (None, None);
             self.choose_workflow(crate::state::workflows::Item::Now(run));
         }
         let tab = target.chat.and_then(|chat| {

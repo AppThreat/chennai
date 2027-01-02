@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use vet::Analysis;
 use vet::{Baseline, PathState, Vetted, vet};
-use workspace::{Diff, apply_edits, copy_again, copy_project};
+pub(crate) use workspace::{copy_project, project_files};
+use workspace::{Diff, apply_edits, copy_again};
 
 const PATCHER: &str = include_str!("../../../agents/roles/patcher.md");
 const REVIEWER: &str = include_str!("../../../agents/roles/patch-reviewer.md");
@@ -40,6 +41,9 @@ pub struct Options {
     /// the project.
     pub test: Option<String>,
     pub test_timeout: Duration,
+    /// How the input of a fuzz run is tried with a patch. Giving it is the consent to run code of the
+    /// project, in a container.
+    pub fuzz: Option<crate::fuzz::run::Options>,
 }
 
 /// Analyzes the project in the first directory and keeps its files in the second.
@@ -107,6 +111,8 @@ impl Outcome {
 
 /// A proposal that applies, with its directory next to the unpatched copy.
 struct Candidate {
+    /// The command that runs its regression test.
+    test: String,
     title: String,
     explanation: String,
     directory: String,
@@ -131,11 +137,31 @@ pub fn run(
     let copied = copy_project(&source, &base)?;
     eprintln!("[patch] Working on a copy of {} files.", copied.len());
     crate::events::progress(|| format!("working on a copy of {} files", copied.len()));
+    let of_fuzz = crate::fuzz::fix::is_of_fuzz(finding);
+    // What a fuzz run found is shown by its input, so nothing is lost without an analyzer.
+    let analyze = &|root: &Path, reports: &Path| match analyze(root, reports) {
+        Err(_) if of_fuzz => Ok(Analysis { engine: None, backend: None }),
+        other => other,
+    };
     let analysis = analyze(&base, &work.join("base-analysis"))?;
-    let baseline = Baseline::of(&analysis, &base, finding);
+    let mut baseline = Baseline::of(&analysis, &base, finding);
+    baseline.by_input = of_fuzz;
+    let case = match &options.fuzz {
+        Some(options) if of_fuzz => Some(crate::fuzz::fix::Case::of(&source, finding, options.clone())?),
+        _ => None,
+    };
+    let fails_before = case.as_ref().map(|case| case.fails(&base, &work.join("base-fuzz"), &ctx.cancel)).transpose()?;
+    if fails_before == Some(false) {
+        return Err("the input does not fail in the current code, so there is nothing to repair".into());
+    }
+    let shown_before = fails_before.unwrap_or_else(|| baseline.shown());
     eprintln!(
         "[patch] {}",
-        if baseline.shown() {
+        if fails_before == Some(true) {
+            "The input of the fuzz run fails in the current code."
+        } else if of_fuzz {
+            "No input is tried without --allow-fuzz, so no patch can be verified, only reviewed."
+        } else if baseline.shown() {
             "The analyzer shows the weakness in the current code."
         } else {
             "The analyzer shows no path for this finding, so no patch can be verified, only reviewed."
@@ -151,12 +177,12 @@ pub fn run(
     let spent = |ctx: &AgentCtx| weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
     ctx.run.lock().unwrap().evidence.get_or_insert_with(Default::default);
     point_at(ctx, &base, &analysis);
-    let (candidates, note) = propose(ctx, finding, &source, &work, options.max, total / 2)?;
+    let (candidates, note) = propose(ctx, finding, case.as_ref(), &source, &work, options.max, total / 2)?;
     if candidates.is_empty() {
         let outcome = Outcome {
             schema: "chennai.patches.v1",
             finding: finding.id.clone(),
-            shown_before: baseline.shown(),
+            shown_before,
             tests_before,
             patches: Vec::new(),
             note: Some(note),
@@ -175,6 +201,17 @@ pub fn run(
         let after_ref = after.as_ref().map_err(Clone::clone);
         let mut checks = vet(&baseline, (&analysis, &base), after_ref, &root, &candidate.diff);
         let mut reasons = checks.reject.clone();
+        if reasons.is_empty()
+            && let Some(case) = &case
+        {
+            let own = work.join(format!("{}-fuzz", candidate.directory));
+            let tried = case.check(&root, &base, &candidate.files, &candidate.test, &own, &ctx.cancel);
+            reasons.extend(tried.reject);
+            checks.notes.extend(tried.notes);
+            if tried.shown {
+                checks.path = PathState::Gone;
+            }
+        }
         if reasons.is_empty()
             && let Some(command) = &options.test
         {
@@ -246,7 +283,7 @@ pub fn run(
     let outcome = Outcome {
         schema: "chennai.patches.v1",
         finding: finding.id.clone(),
-        shown_before: baseline.shown(),
+        shown_before,
         tests_before,
         patches,
         note: None,
@@ -297,6 +334,7 @@ fn beside(ctx: &AgentCtx, root: &Path, analysis: &Analysis) -> AgentCtx {
         max_subagents: ctx.max_subagents,
         turn_budget: ctx.turn_budget,
         token_budget: ctx.token_budget,
+        fuzz: false,
     };
     point_at(&mut own, root, analysis);
     own
@@ -306,6 +344,7 @@ fn beside(ctx: &AgentCtx, root: &Path, analysis: &Analysis) -> AgentCtx {
 fn propose(
     ctx: &AgentCtx,
     finding: &Finding,
+    case: Option<&crate::fuzz::fix::Case>,
     source: &Path,
     work: &Path,
     max: usize,
@@ -342,7 +381,7 @@ fn propose(
     let result = run_subagent_with(
         ctx,
         "patcher",
-        &patcher_seed(ctx, finding, source, max),
+        &format!("{}{}", patcher_seed(ctx, finding, source, max), case.map(|c| c.brief()).unwrap_or_default()),
         limits,
         Some(Isolated {
             system: &role.body,
@@ -350,6 +389,7 @@ fn propose(
             effort: role.effort.clone(),
             answer_tools: &["propose_patch"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
     if candidates.is_empty() && !result.status.is_completed() {
@@ -373,7 +413,7 @@ fn candidate(work: &Path, directory: &str, input: &Value) -> Result<Candidate, S
     copy_again(&work.join("base"), &root)?;
     let files = apply_edits(&root, input.get("edits").unwrap_or(&Value::Null))?;
     let diff = Diff::between(work, "base", directory, &files)?;
-    Ok(Candidate { title, explanation: text("explanation", 1200), directory: directory.into(), files, diff })
+    Ok(Candidate { test: input.get("test_command").and_then(Value::as_str).unwrap_or_default().into(), title, explanation: text("explanation", 1200), directory: directory.into(), files, diff })
 }
 
 fn patcher_seed(ctx: &AgentCtx, finding: &Finding, source: &Path, max: usize) -> String {
@@ -466,6 +506,7 @@ fn judge(
             effort: role.effort.clone(),
             answer_tools: &["review_patch"],
             dispatch: &mut dispatch,
+            heard: None,
         }),
     );
     answer.ok_or_else(|| {
@@ -651,7 +692,7 @@ pub fn directory(reports: &Path, finding: &Finding) -> PathBuf {
 
 /// The finding of a report that `id` names: a finding id, its beginning, or a fingerprint.
 pub fn find<'a>(findings: &'a [Finding], id: &str) -> Result<&'a Finding, String> {
-    let fits: Vec<&Finding> = match findings.iter().find(|f| f.id == id || f.fingerprint == id) {
+    let fits: Vec<&Finding> = match findings.iter().find(|f| f.id == id || f.fingerprint == id || (id.starts_with("fuzz-") && f.proof.reference == id)) {
         Some(exact) => vec![exact],
         None if id.len() >= 6 => findings.iter().filter(|f| f.id.starts_with(id)).collect(),
         None => Vec::new(),
@@ -680,6 +721,7 @@ apply, the answer says why and you can call it again.",
             "properties": {
                 "title": { "type": "string", "description": "What the fix does, in one line" },
                 "explanation": { "type": "string", "description": "Why it stops the attack and what stays the same, in a few sentences" },
+                "test_command": { "type": "string", "description": "For a finding of a fuzz run: the shell command that runs only the regression test of this patch" },
                 "edits": {
                     "type": "array",
                     "items": {

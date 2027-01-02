@@ -1,16 +1,17 @@
 //! OpenAI-compatible Chat Completions API provider.
 //!
 //! Supports any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, vLLM, llama.cpp, OpenRouter).
-//! The `base_url` is configurable; the path `/v1/chat/completions` is appended automatically if
-//! not already present in the URL.
+//! The `base_url` is configurable; the path `/v1/chat/completions` is appended, without the `/v1`
+//! where the URL ends in a version, unless it is there already.
 
 use super::provider::{
-    backoff_delay, interruptible_sleep, is_retryable_status, AgentEvent, ContentBlock, EventSink,
+    backoff_delay, interruptible_sleep, is_retryable_status, model_id, send_attempts, status_delay, thinks_long, AgentEvent, ContentBlock, EventSink,
     LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
-    MAX_SEND_ATTEMPTS,
+    MAX_SEND_ATTEMPTS, REASONING_MAX_TOKENS,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Parse a `Retry-After` header (delta-seconds form) into a duration.
@@ -31,6 +32,10 @@ pub struct OpenAIProvider {
     model: String,
     base_url: String,
     settings: ModelSettings,
+    /// Set when the endpoint refused `reasoning_effort`, which not every model takes.
+    without_effort: AtomicBool,
+    /// Set when it refused [`REASONING_MAX_TOKENS`].
+    short: AtomicBool,
 }
 
 impl OpenAIProvider {
@@ -38,7 +43,7 @@ impl OpenAIProvider {
         let base_url = base_url.unwrap_or_else(|| "https://api.openai.com".into());
         let base_url = normalize_base_url(&base_url);
         let settings = ModelSettings { model: model.clone(), ..Default::default() };
-        OpenAIProvider { api_key, model, base_url, settings }
+        OpenAIProvider { api_key, model, base_url, settings, without_effort: AtomicBool::new(false), short: AtomicBool::new(false) }
     }
 
     pub fn with_settings(mut self, settings: ModelSettings) -> Self {
@@ -47,14 +52,15 @@ impl OpenAIProvider {
     }
 }
 
-/// Ensure the base URL ends with `/v1/chat/completions`.
+/// The address of the chat completions. A base that ends in a version, such as `/v1` or the `/v4` of
+/// z.ai, gets no second one.
 fn normalize_base_url(url: &str) -> String {
     let url = url.trim_end_matches('/');
+    let last = url.rsplit('/').next().unwrap_or_default();
+    let versioned = last.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if url.ends_with("/chat/completions") {
-        // Explicit completions endpoint — respect it as-is (covers non-`/v1`
-        // gateways such as z.ai's `.../paas/v4/chat/completions`).
         url.to_string()
-    } else if url.ends_with("/v1") {
+    } else if versioned {
         format!("{url}/chat/completions")
     } else {
         format!("{url}/v1/chat/completions")
@@ -67,8 +73,14 @@ impl LlmProvider for OpenAIProvider {
     }
 
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
-        let body = build_request_body(req, &self.model);
-        let body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+        let mut body = build_request_body(req, &self.model);
+        if self.without_effort.load(Ordering::Relaxed) {
+            remove_effort(&mut body);
+        }
+        if self.short.load(Ordering::Relaxed) {
+            body[MAX_TOKENS] = json!(asked_tokens(req));
+        }
+        let mut body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
 
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(HTTP_TIMEOUT))
@@ -89,10 +101,24 @@ impl LlmProvider for OpenAIProvider {
                 .header("content-type", "application/json")
                 .send(&body_bytes)
             {
-                Ok(resp) => {
+                Ok(mut resp) => {
                     let status = resp.status().as_u16();
-                    if is_retryable_status(status) && attempt < MAX_SEND_ATTEMPTS {
-                        let wait = retry_after(&resp).unwrap_or_else(|| backoff_delay(attempt));
+                    if status == 400 {
+                        let text = resp.body_mut().read_to_string().unwrap_or_default();
+                        if text.contains("max_tokens") && body[MAX_TOKENS] != json!(asked_tokens(req)) {
+                            self.short.store(true, Ordering::Relaxed);
+                            body[MAX_TOKENS] = json!(asked_tokens(req));
+                        } else if text.contains("reasoning") && body.get(EFFORT).is_some() {
+                            self.without_effort.store(true, Ordering::Relaxed);
+                            remove_effort(&mut body);
+                        } else {
+                            return Err(ProviderError::Api { status, body: text });
+                        }
+                        body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
+                        continue;
+                    }
+                    if is_retryable_status(status) && attempt < send_attempts(status) {
+                        let wait = retry_after(&resp).unwrap_or_else(|| status_delay(status, attempt));
                         if interruptible_sleep(wait, req.cancel) {
                             return Err(ProviderError::Stream("cancelled".into()));
                         }
@@ -124,13 +150,32 @@ impl LlmProvider for OpenAIProvider {
     }
 }
 
+/// How much a model reasons before it answers.
+const EFFORT: &str = "reasoning_effort";
+
+const MAX_TOKENS: &str = "max_tokens";
+
+fn asked_tokens(req: &TurnRequest) -> u32 {
+    req.max_tokens.max(DEFAULT_MAX_TOKENS)
+}
+
+fn remove_effort(body: &mut Value) {
+    if let Some(body) = body.as_object_mut() {
+        body.remove(EFFORT);
+    }
+}
+
 /// Build the JSON request body for the OpenAI Chat Completions API.
 pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
 
-    body.insert("model".into(), json!(req.model.unwrap_or(model)));
-    body.insert("max_tokens".into(), json!(req.max_tokens.max(DEFAULT_MAX_TOKENS)));
+    body.insert("model".into(), json!(model_id(req.model.unwrap_or(model))));
+    let reasons = !req.no_thinking && thinks_long(req.effort);
+    body.insert(MAX_TOKENS.into(), json!(if reasons { asked_tokens(req).max(REASONING_MAX_TOKENS) } else { asked_tokens(req) }));
     body.insert("stream".into(), json!(true));
+    // Without it some models reason until their output limit is reached, and nothing of that is an answer.
+    let effort = if req.no_thinking { "none" } else if req.effort.is_empty() { "medium" } else { req.effort };
+    body.insert(EFFORT.into(), json!(effort));
 
     // Tools: convert from generic JSON Schema to OpenAI's function format.
     let tools: Vec<Value> = req.tools.iter().map(|t| {
@@ -195,6 +240,15 @@ fn message_to_openai(msg: &Message) -> Value {
             }).collect();
             if !tool_calls.is_empty() {
                 obj.insert("tool_calls".into(), json!(tool_calls));
+                // A model that reasoned before a call goes on from there, and starts over without it. Only an
+                // endpoint that sends reasoning gets any.
+                let thought: String = msg.content.iter().filter_map(|b| match b {
+                    ContentBlock::Thinking { text, .. } => Some(text.as_str()),
+                    _ => None,
+                }).collect();
+                if !thought.is_empty() {
+                    obj.insert("reasoning_content".into(), json!(thought));
+                }
             }
         }
         "tool_result" => {
@@ -252,7 +306,7 @@ fn parse_sse_stream<R: Read>(
     let mut buf_reader = BufReader::new(reader);
     let mut line = String::new();
 
-    let mut full_text = String::new();
+    let (mut full_text, mut reasoning) = (String::new(), String::new());
     // Tool calls keyed by index (as returned by the API).
     let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
     let mut stop_reason = String::new();
@@ -298,6 +352,12 @@ fn parse_sse_stream<R: Read>(
         for choice in choices {
             let delta = &choice["delta"];
             let finish = choice["finish_reason"].as_str();
+
+            // Reasoning, which endpoints name in two ways.
+            if let Some(thought) = ["reasoning_content", "reasoning"].iter().find_map(|k| delta[*k].as_str()).filter(|t| !t.is_empty()) {
+                reasoning.push_str(thought);
+                sink.emit(AgentEvent::ThinkingDelta(thought.to_string()));
+            }
 
             // Content delta.
             if let Some(content) = delta.get("content").and_then(Value::as_str) {
@@ -359,12 +419,15 @@ fn parse_sse_stream<R: Read>(
     // Build content blocks from accumulated text and tool calls.
     let mut content: Vec<ContentBlock> = Vec::new();
 
+    if !reasoning.is_empty() {
+        content.push(ContentBlock::Thinking { text: reasoning, signature: String::new() });
+    }
     if !full_text.is_empty() {
         content.push(ContentBlock::Text(full_text));
     }
 
     for tc in &tool_calls {
-        let parsed_input: Value = serde_json::from_str(&tc.arguments).unwrap_or(json!({}));
+        let parsed_input: Value = super::call_arguments(&tc.arguments);
         let input_for_event = parsed_input.clone();
         content.push(ContentBlock::ToolUse {
             id: tc.id.clone(),
@@ -425,6 +488,8 @@ mod tests {
         };
         let body = build_request_body(&req, "gpt-4o");
         let messages = body["messages"].as_array().unwrap();
+        assert_eq!(body["reasoning_effort"], "high");
+        assert_eq!(body["max_tokens"], 128_000);
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[0]["content"], "GROUNDING RULES");
         assert_eq!(messages[1]["role"], "user");
@@ -447,6 +512,85 @@ mod tests {
         };
         let body = build_request_body(&req, "gpt-4o");
         assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["reasoning_effort"], "medium");
+        assert_eq!(body["max_tokens"], 16000);
+        let body = build_request_body(&TurnRequest { no_thinking: true, ..req }, "gpt-4o");
+        assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[test]
+    fn the_reasoning_before_a_call_is_kept_and_sent_back() {
+        struct Thoughts(String);
+        impl EventSink for Thoughts {
+            fn emit(&mut self, event: AgentEvent) {
+                if let AgentEvent::ThinkingDelta(t) = event {
+                    self.0.push_str(&t);
+                }
+            }
+        }
+        let stream = [
+            r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"first "}}]}"#,
+            r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"look"}}]}"#,
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "data: [DONE]\n",
+        ]
+        .join("\n\n");
+        let mut sink = Thoughts(String::new());
+        let result = parse_sse_stream(stream.as_bytes(), &mut sink, &AtomicBool::new(false)).unwrap();
+        assert_eq!(sink.0, "first look");
+        let sent = message_to_openai(&Message::assistant(result.content));
+        assert_eq!((sent["reasoning_content"].as_str(), sent["content"].is_null()), (Some("first look"), true));
+        // An answer without a call ends the thought.
+        let answer = vec![ContentBlock::Thinking { text: "t".into(), signature: String::new() }, ContentBlock::Text("a".into())];
+        assert!(message_to_openai(&Message::assistant(answer)).get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn an_endpoint_that_refuses_the_effort_or_the_length_is_asked_without_it() {
+        use super::super::provider::Message;
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut length, mut line) = (0, String::new());
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let (has, long) = (body.get("reasoning_effort").is_some(), body["max_tokens"] == 128_000);
+                asked.push((long, has));
+                let (status, text) = if long {
+                    ("400 Bad Request", "{\"error\":\"max_tokens is too large\"}".to_string())
+                } else if has {
+                    ("400 Bad Request", "{\"error\":\"unknown parameter reasoning_effort\"}".to_string())
+                } else {
+                    ("200 OK", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n".to_string())
+                };
+                write!(stream, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+            }
+            asked
+        });
+        struct Silent;
+        impl EventSink for Silent {
+            fn emit(&mut self, _: AgentEvent) {}
+        }
+        let provider = OpenAIProvider::new("key".into(), "m".into(), Some(address));
+        let cancel = AtomicBool::new(false);
+        let messages = vec![Message::user("hello")];
+        let req = TurnRequest { system: "", tools: &[], messages: &messages, max_tokens: 100, no_thinking: false, effort: "max", model: None, cancel: &cancel };
+        for _ in 0..2 {
+            assert!(provider.stream_turn(&req, &mut Silent).is_ok());
+        }
+        assert_eq!(server.join().unwrap(), [(true, true), (false, true), (false, false), (false, false)]);
     }
 
     #[test]
@@ -458,8 +602,9 @@ mod tests {
         assert_eq!(normalize_base_url("http://localhost:11434/v1"), "http://localhost:11434/v1/chat/completions");
         // Non-`/v1` gateways: an explicit completions path is respected as-is.
         assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4/chat/completions"), "https://api.z.ai/api/coding/paas/v4/chat/completions");
-        // A versioned base without a completions path still gets `/v1/chat/completions`.
-        assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4"), "https://api.z.ai/api/coding/paas/v4/v1/chat/completions");
+        assert_eq!(normalize_base_url("https://example.com/vllm"), "https://example.com/vllm/v1/chat/completions");
+        // So is a base with a version of its own, and a name that only begins with a v is none.
+        assert_eq!(normalize_base_url("https://api.z.ai/api/coding/paas/v4"), "https://api.z.ai/api/coding/paas/v4/chat/completions");
     }
 
     #[test]

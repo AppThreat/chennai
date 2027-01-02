@@ -139,7 +139,7 @@ impl App {
     /// Open the review that a run left in `folder`.
     pub fn open_review(&mut self, folder: &Path) -> Result<(), String> {
         let page = Page::load(folder)?;
-        (self.fix, self.compare) = (None, None);
+        (self.fix, self.compare, self.fuzz) = (None, None, None);
         self.review = Some(Box::new(ReviewPage::new(page)));
         self.status.clear();
         Ok(())

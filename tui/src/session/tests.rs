@@ -17,6 +17,9 @@ fn snapshot(roots: &[&Path]) -> BTreeMap<PathBuf, String> {
         } else if metadata.is_dir() {
             pending.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
             "folder".into()
+        } else if !metadata.is_file() {
+            // A program that watches the repository for git leaves a socket in it.
+            "neither file nor folder".into()
         } else {
             let hash = Sha256::digest(std::fs::read(&path).unwrap());
             format!("{hash:02x?} {}", metadata.permissions().readonly())

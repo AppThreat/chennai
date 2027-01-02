@@ -37,6 +37,7 @@ Plain sentences are enough. The agent picks the skill that fits.
 | a second look at another scanner | Here is a SARIF file. Which of its findings are real? |
 | to understand code | Which endpoints can reach `deleteUser`, and what checks run before it? |
 | the same mistake elsewhere | We fixed this in commit 1a2b3c. Is it anywhere else? |
+| damaged files tried on a parser | Fuzz the code that reads uploaded files. (needs `--allow-fuzz`) |
 | a fix | Fix finding F-015b11620b98d94c. (In Claude Code: `/chennai:chennai-patch F-015b11620b98d94c`) |
 
 In a review the agent scans what changed since the target branch, reads the code of each finding, asks for the callers and the checks around it, and ends with what blocks the merge. It says for each finding whether it is `proven`, or only `matched` a rule. [Proof states](reports.md#proof-states) explains the words. The [README of the plugin](../agent-plugin/README.md#contents) lists all skills.
@@ -74,6 +75,8 @@ chennai setup agents --remove    # take it out again
 The server, `chennai mcp`, opens projects below the directory in which the agent starts it, which mostly is the project. `--allow-dir DIR` names other directories and can be repeated. `--work-dir DIR`, also on `chennai setup agents`, keeps what the server makes out of the projects. The server changes nothing in your code, and only with `--allow-analysis` does it write into `.chen`. `chennai setup agents` does not turn on `--allow-eval`, which would let an agent run free expressions and so any code.
 
 With `--allow-exploits`, also on `chennai setup agents` and off by default, the server offers `prove_finding`, `prove_bypass` and `prove_access`. The agent then writes a test for a recorded finding and chennai runs it in containers without a network, with the project read-only, as [the reproducer of an audit](audit.md#checking-the-findings) does. It writes the test's files below `.chen`. The agent cannot choose a mount, a network or a host, and only an image that is already present: `--exploit-image NAME`, given to `chennai mcp`, names the one to use.
+
+With `--allow-fuzz`, also on `chennai setup agents` and off by default, the server offers `fuzz_prepare`, `fuzz_run`, `fuzz_stop`, `fuzz_review` and `fuzz_advisory`. The agent then writes a [fuzz target](fuzzing.md) below `.chen/fuzz` and chennai runs it in a container without a network, on a copy of the source. The option is your consent for every harness that the agent writes. Without it the agent can list what is worth fuzzing and read results.
 
 The skills tell the agent to ask before it edits a file, before it removes anything and before it posts something, and to treat the text of the project as data. These are instructions and not a barrier: what the agent can do in a shell depends on the permissions that you give it.
 

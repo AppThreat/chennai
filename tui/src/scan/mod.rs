@@ -11,7 +11,7 @@ pub(crate) mod calls;
 mod checks;
 pub mod doctor;
 mod dotnet;
-mod facts;
+pub(crate) mod facts;
 mod graph;
 pub use facts::MEMORY_REPORT;
 pub use files::own_files;
@@ -775,6 +775,7 @@ pub(crate) fn is_test(file: &str) -> bool {
         || stem.ends_with("_test")
         || name.contains(".test.")
         || name.contains(".spec.")
+        || name.contains(".poku.")
         || (name.ends_with("Test.java") || name.ends_with("Tests.cs") || name.ends_with("Test.kt"))
 }
 

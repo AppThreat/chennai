@@ -117,6 +117,11 @@ fn scoped_tools(ctx: &AgentCtx, allowed: Option<&[String]>) -> Vec<Value> {
     {
         defs.extend(backend.tool_definitions());
     }
+    // A role that works with the analysis can ask how, without its list saying so.
+    let works_with_it = defs.iter().filter_map(|t| t["name"].as_str()).any(|n| n.starts_with("atom_") || crate::shared::backend::backend_command(n).is_some());
+    if works_with_it && !defs.iter().any(|t| t["name"] == super::mentor::HELP) {
+        defs.push(super::mentor::help_tool());
+    }
     defs
 }
 
@@ -165,6 +170,8 @@ pub struct Isolated<'a> {
     pub answer_tools: &'a [&'a str],
     /// Runs one tool call. The second value says that the sub-agent has given its answer.
     pub dispatch: &'a mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
+    /// Gets what the model sends while it writes, for a run that someone waits for.
+    pub heard: Option<&'a dyn Fn(&AgentEvent)>,
 }
 
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
@@ -248,11 +255,16 @@ pub fn run_subagent_with(
     };
     let (model, effort) = role_settings(ctx, role_name, &role_def);
 
-    // Silent sink that discards events (sub-agents are invisible to the user).
-    struct SilentSink;
-    impl EventSink for SilentSink {
-        fn emit(&mut self, _event: AgentEvent) {}
+    // Sub-agents are invisible to the user, unless the caller listens.
+    struct Listener<'a>(Option<&'a dyn Fn(&AgentEvent)>);
+    impl EventSink for Listener<'_> {
+        fn emit(&mut self, event: AgentEvent) {
+            if let Some(heard) = self.0 {
+                heard(&event);
+            }
+        }
     }
+    let mut listener = Listener(isolated.as_ref().and_then(|i| i.heard));
 
     let env = ctx.tool_env();
     let answered = Cell::new(false);
@@ -285,7 +297,7 @@ pub fn run_subagent_with(
         shared_memory,
         answer,
     };
-    let ending = drive(ctx, &mut transcript, &turns, &mut SilentSink, &mut run);
+    let ending = drive(ctx, &mut transcript, &turns, &mut listener, &mut run);
     let error = match ending.status {
         StageStatus::Refused | StageStatus::Failed => incomplete_message(&ending),
         _ => None,
@@ -1049,6 +1061,7 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         }
     }
 

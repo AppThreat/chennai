@@ -13,6 +13,9 @@ if [[ "$engine_native" == "true" ]]; then
   (cd "$root/engine" && bash "$root/ci/native-image.sh")
 fi
 
+echo "==> Building the helper of chennai fuzz"
+bash "$root/ci/fuzz-runner.sh"
+
 echo "==> Building TUI (cargo build --release)"
 (cd "$root/tui" && cargo build --release)
 

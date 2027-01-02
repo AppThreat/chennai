@@ -598,7 +598,7 @@ impl Launch {
 
     /// chennai itself at `program`, which runs a command of its own. It applies the sandbox to what
     /// it starts, so it is not wrapped, and it gets the environment as it is.
-    pub(crate) fn itself(program: &Path) -> Self {
+    pub fn itself(program: &Path) -> Self {
         let mut launch = Launch::new(Tool::Git, program);
         launch.itself = true;
         if let Some(work) = places::work_dir() {
@@ -1836,7 +1836,7 @@ mod tests {
     /// Wait for `done`. A program that another test starts has the locks of this one too, until it runs.
     fn until(done: impl Fn() -> bool) {
         let start = Instant::now();
-        while !done() && start.elapsed() < Duration::from_secs(10) {
+        while !done() && start.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

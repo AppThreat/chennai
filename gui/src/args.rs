@@ -65,6 +65,9 @@ pub struct Args {
     pub system_prompt: Option<PathBuf>,
     #[arg(long)]
     pub debug: bool,
+    /// Let the agent write fuzz targets and run them, in containers without a network.
+    #[arg(long)]
+    pub allow_fuzz: bool,
     #[arg(long)]
     pub orchestrate: bool,
     /// Model of one role in orchestrated mode, as role=model. May be repeated.
@@ -103,6 +106,7 @@ impl Args {
             self.token_budget,
         );
         config.debug = self.debug;
+        config.allow_fuzz = self.allow_fuzz;
         config.role_models = self.role_model.iter().cloned().collect();
         config.role_efforts = self.role_effort.iter().cloned().collect();
         config

@@ -417,6 +417,7 @@ pub(crate) mod tests {
             findings: Some(findings),
             process_note: None,
             run: None,
+            fuzz: false,
         }
     }
 

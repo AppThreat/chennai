@@ -46,41 +46,63 @@ pub(super) struct Sandbox {
     pub(super) timeout: Duration,
 }
 
-/// The arguments for `docker run` or `podman run`. Every restriction of the sandbox is here.
-pub(super) fn container_args(s: &Sandbox) -> Vec<String> {
-    let seconds = s.timeout.as_secs().max(1);
-    let bind = |from: &Path, to: &str| format!("type=bind,source={},target={to},readonly", from.display());
-    let mut args: Vec<String> = [
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network=none",
-        "--ipc=none",
-        "--read-only",
-        "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--user=65534:65534",
-        "--memory=512m",
-        "--memory-swap=512m",
-        "--pids-limit=256",
-        "--cpus=1",
-        "--no-healthcheck",
-        "--log-driver=none",
+/// What a container may use.
+pub(crate) struct Confined {
+    pub(crate) memory_mb: u64,
+    pub(crate) processes: u64,
+    pub(crate) processors: u64,
+    pub(crate) temp_mb: u64,
+    pub(crate) user: String,
+}
+
+/// The restrictions of every container that code of a project runs in: no network, no way to write but
+/// a small temp folder, no capabilities and no other user.
+pub(crate) fn confinement(to: &Confined) -> Vec<String> {
+    vec![
+        "run".into(),
+        "--rm".into(),
+        "--pull=never".into(),
+        "--network=none".into(),
+        "--ipc=none".into(),
+        "--read-only".into(),
+        format!("--tmpfs=/tmp:rw,exec,nosuid,nodev,size={}m,mode=1777", to.temp_mb),
+        "--cap-drop=ALL".into(),
+        "--security-opt=no-new-privileges".into(),
+        format!("--user={}", to.user),
+        format!("--memory={}m", to.memory_mb),
+        format!("--memory-swap={}m", to.memory_mb),
+        format!("--pids-limit={}", to.processes),
+        format!("--cpus={}", to.processors),
+        "--no-healthcheck".into(),
+        "--log-driver=none".into(),
     ]
-    .map(String::from)
-    .into();
-    // Bounds a test that keeps running when chennai itself is killed.
-    args.push(format!("--ulimit=cpu={seconds}"));
-    args.push("--ulimit=nofile=1024".into());
-    if s.podman {
-        args.push("--http-proxy=false".into());
-    }
-    // A client configuration can add proxy variables, which would carry their credentials in.
+}
+
+/// A client configuration can add proxy variables, which would carry their credentials in.
+pub(crate) fn without_proxies(podman: bool) -> Vec<String> {
+    let mut args: Vec<String> = podman.then(|| "--http-proxy=false".to_string()).into_iter().collect();
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"] {
         args.push(format!("--env={name}="));
         args.push(format!("--env={}=", name.to_ascii_lowercase()));
     }
+    args
+}
+
+/// The arguments for `docker run` or `podman run`. Every restriction of the sandbox is here.
+pub(super) fn container_args(s: &Sandbox) -> Vec<String> {
+    let seconds = s.timeout.as_secs().max(1);
+    let bind = |from: &Path, to: &str| format!("type=bind,source={},target={to},readonly", from.display());
+    let mut args = confinement(&Confined {
+        memory_mb: 512,
+        processes: 256,
+        processors: 1,
+        temp_mb: 64,
+        user: "65534:65534".into(),
+    });
+    // Bounds a test that keeps running when chennai itself is killed.
+    args.push(format!("--ulimit=cpu={seconds}"));
+    args.push("--ulimit=nofile=1024".into());
+    args.extend(without_proxies(s.podman));
     args.push("--env=HOME=/tmp".into());
     args.push(format!("--env={MARKER_VARIABLE}={}", s.marker));
     args.push(format!("--env={DONE_VARIABLE}={}", s.done));
@@ -110,15 +132,15 @@ pub(super) fn container_args(s: &Sandbox) -> Vec<String> {
 
 /// A container runtime that answers.
 #[derive(Debug, Clone)]
-pub(super) struct Runtime {
-    pub(super) program: PathBuf,
-    pub(super) podman: bool,
+pub struct Runtime {
+    pub(crate) program: PathBuf,
+    pub(crate) podman: bool,
 }
 
 impl Runtime {
     /// Docker, else podman. Only programs in absolute directories of `PATH` are considered, and
     /// none inside the analyzed project.
-    pub(super) fn find(source: &Path) -> Option<Runtime> {
+    pub(crate) fn find(source: &Path) -> Option<Runtime> {
         let path = crate::shared::environment::var_os("PATH")?;
         for name in ["docker", "podman"] {
             let found = std::env::split_paths(&path)
@@ -135,7 +157,7 @@ impl Runtime {
     }
 
     /// The output of a command of the runtime that succeeds within `timeout`.
-    pub(super) fn call(&self, args: &[&str], timeout: Duration) -> Option<String> {
+    pub(crate) fn call(&self, args: &[&str], timeout: Duration) -> Option<String> {
         let mut child = Launch::new(Tool::Container, &self.program)
             .args(args)
             .stdin(Stdio::null())
@@ -165,12 +187,12 @@ impl Runtime {
         }
     }
 
-    pub(super) fn has_image(&self, image: &str) -> bool {
+    pub(crate) fn has_image(&self, image: &str) -> bool {
         self.call(&["image", "inspect", image], Duration::from_secs(30)).is_some()
     }
 
     /// The local images that are official ones, which say nothing about the user's own work.
-    pub(super) fn official_images(&self) -> Vec<String> {
+    pub(crate) fn official_images(&self) -> Vec<String> {
         let listed = self
             .call(&["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], Duration::from_secs(30))
             .unwrap_or_default();
@@ -179,7 +201,9 @@ impl Runtime {
             .map(str::trim)
             .filter(|l| {
                 let name = l.strip_prefix("docker.io/library/").unwrap_or(l);
-                !name.contains('/') && !name.contains("<none>") && valid_image(l)
+                // Microsoft publishes those of .NET only in a registry of its own.
+                let official = !name.contains('/') || name.starts_with("mcr.microsoft.com/dotnet/sdk:");
+                official && !name.contains("<none>") && valid_image(l)
             })
             .map(String::from)
             .collect();
@@ -189,13 +213,13 @@ impl Runtime {
         images
     }
 
-    pub(super) fn remove(&self, name: &str) {
+    pub(crate) fn remove(&self, name: &str) {
         let _ = self.call(&["rm", "--force", name], Duration::from_secs(30));
     }
 }
 
 /// An image reference that cannot be read as an option.
-pub(super) fn valid_image(image: &str) -> bool {
+pub(crate) fn valid_image(image: &str) -> bool {
     image.len() <= 255
         && image.starts_with(|c: char| c.is_ascii_alphanumeric())
         && image.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
@@ -297,7 +321,7 @@ pub(super) fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicB
 }
 
 /// A marker no file can contain in advance.
-pub(super) fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     let part = || {
         let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
         hasher.write_u32(std::process::id());

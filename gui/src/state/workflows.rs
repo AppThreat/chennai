@@ -100,6 +100,8 @@ pub struct WorkflowsState {
     pub(super) compared: u64,
     /// The new findings of finished runs, by their folders.
     pub(super) since: HashMap<PathBuf, Since>,
+    /// The fuzz targets and runs, which take the place of the page while they are open.
+    pub fuzz: Option<super::fuzz::Fuzzing>,
     pub ask_review: Option<review::Ask>,
     /// The review that is read, which takes the place of the page while it is open.
     pub review: Option<review::Reading>,
@@ -282,6 +284,8 @@ impl State {
                     self.workflows.shown = None;
                     // The list shows it, unless words of a review would be lost for that.
                     self.workflows.review.take_if(|r| !r.has_unsaved_words());
+                    // The page of the fuzz runs shows its own, and hides the others.
+                    self.workflows.fuzz.take_if(|_| name != "fuzz");
                     let how = match status {
                         chennai::hub::Status::Queued => "is queued",
                         _ => "started",
@@ -455,6 +459,8 @@ impl State {
                     self.tick(tx);
                     return;
                 }
+                // What it found is on the page of the runs. What one input did is in the log.
+                Kind::Fuzz(ref job) if job.reports() => return self.open_fuzz(tx),
                 _ => {}
             }
         }

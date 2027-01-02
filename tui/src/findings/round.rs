@@ -2,7 +2,7 @@
 //! decided and skipped in it, so that it can say how far it is and go back a step. The decisions
 //! themselves are made and written as everywhere else.
 
-use super::{Pane, found_by_audit, set_aside};
+use super::{Pane, set_aside};
 use crate::agent::explain::{Kind, Line, explanation, whose};
 use crate::agent::finding::Finding;
 use crate::agent::triage::TriageState;
@@ -129,8 +129,8 @@ impl Round {
 /// What is said of a finding beside its place: the CWE and how far it is proven.
 pub fn about_words(finding: &Finding) -> String {
     let mut about: Vec<String> = finding.cwe.iter().map(|c| one_line(c).to_string()).collect();
-    if found_by_audit(finding) {
-        about.push("found by an audit".into());
+    if let Some(words) = super::found_by_words(finding) {
+        about.push(words.into());
     } else if !finding.asserted {
         about.push("uncertain".into());
     } else if super::has_path(finding) {

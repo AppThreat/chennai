@@ -40,7 +40,14 @@ pub struct Options {
     pub threat_model: Option<PathBuf>,
     /// The project may be built, which runs code of it, where an analyzer finds more that way.
     pub allow_build: bool,
+    /// Analyze only the part of the project that this file is in.
+    pub only: Option<String>,
+    /// Have atom write where input gets to as well, as [`REACHABLES`] of each part.
+    pub reachables: bool,
 }
+
+/// The slices of `atom reachables`, in the reports folder of a part.
+pub const REACHABLES: &str = "reachables.slices.json";
 
 pub struct Outcome {
     /// The report, also written into `reports_dir`.
@@ -136,6 +143,8 @@ struct Prepared {
     /// Why the main part is not to be looked at.
     main_failed: Option<String>,
     ctx: AgentCtx,
+    only: Option<String>,
+    reachables: bool,
     /// Held while the scan writes into the project.
     #[allow(dead_code)]
     recording: crate::session::Recording,
@@ -189,7 +198,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     };
     let root = source.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(None, None, Some(root), reports_dir.clone(), run);
-    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, main_failed: None, ctx, recording })
+    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, main_failed: None, only: options.only.clone(), reachables: options.reachables, ctx, recording })
 }
 
 /// Analyze each part of the project where there is no current analysis, and call `use_it` with it.
@@ -235,7 +244,12 @@ fn each_part(
         let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
         return Missed { parts: result.err().map(|e| (String::new(), e)).into_iter().collect(), broken: Vec::new() };
     }
-    let (parts, left) = parts::parts(source, reports_dir);
+    let (mut parts, left) = parts::parts(source, reports_dir);
+    if let Some(file) = &prepared.only {
+        // The innermost one, where a workspace lies in another.
+        let depth = parts.iter().filter(|p| p.holds(file)).map(|p| p.directory.len()).max();
+        parts.retain(|p| p.holds(file) && Some(p.directory.len()) == depth);
+    }
     if parts.is_empty() {
         let why = "no source files in a language that chennai can analyze".into();
         return Missed { parts: vec![(String::new(), why)], broken: Vec::new() };
@@ -288,6 +302,14 @@ struct Missed {
     parts: Vec<(String, String)>,
     /// Those of them whose analysis failed, in a language of which nothing else was analyzed.
     broken: Vec<(String, String)>,
+}
+
+/// Analyze each part of the project, or the one with the file that `options` names, where there is no current
+/// analysis, and give it to `use_it`. Returns why parts were not analyzed.
+pub fn each(options: &Options, use_it: impl FnMut(&AgentCtx) -> Result<(), String>) -> Result<Vec<String>, String> {
+    let prepared = prepare(options)?;
+    let missed = each_part(&prepared, options.engine.as_deref(), None, &|_| {}, use_it);
+    Ok(missed.parts.iter().map(not_analyzed).collect())
 }
 
 /// What `chennai surface` shows.
@@ -476,6 +498,13 @@ fn gather(
     if let Some(reason) = &failed {
         status = StageStatus::Failed;
         ctx.run.lock().unwrap().scan_notes.push(format!("The code was not analyzed: {reason}"));
+    }
+    if prepared.path.is_dir() {
+        let mut notes = std::mem::take(&mut ctx.run.lock().unwrap().scan_notes);
+        for finding in crate::findings::of_fuzz_runs(&prepared.source, Some(&prepared.reports_dir), &mut notes) {
+            ctx.findings.lock().unwrap().add(finding);
+        }
+        ctx.run.lock().unwrap().scan_notes = notes;
     }
     let change = ctx.run.lock().unwrap().change.clone();
     if let Some(change) = change {
@@ -680,6 +709,9 @@ fn open_part(
             }
             None => match crate::analysis::current::atom_copy().filter(|_| part.directory.is_empty()) {
                 Some(copy) => take_copy(copy, &own)?,
+                None if prepared.reachables => {
+                    bom::atom_gen::generate_with_reachables(source, &own, part.language, all_reports, &reports_dir.join(REACHABLES))?
+                }
                 None => bom::generate_atom(source, &own, part.language, all_reports).map(drop)?,
             },
         }

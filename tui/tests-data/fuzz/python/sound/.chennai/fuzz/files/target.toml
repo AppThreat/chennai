@@ -1,0 +1,31 @@
+name = "files"
+language = "python"
+about = "the reader of package lists"
+function = "parse_files"
+file = "pkgdb/reader.py"
+line = 6
+
+[[case]]
+file = "control.txt"
+about = "a valid file with two folders"
+control = true
+
+[[case]]
+file = "folder-missing.txt"
+about = "a file names a folder that is not there"
+
+[[case]]
+file = "next-loop.txt"
+about = "a line sends the reader back to itself"
+
+[[case]]
+file = "folders-many.txt"
+about = "the number of folders is larger than the file"
+
+[[case]]
+file = "kind-unknown.txt"
+about = "a line has a kind that the reader does not know"
+
+[[case]]
+file = "owner-command.txt"
+about = "the name of an owner holds a command"

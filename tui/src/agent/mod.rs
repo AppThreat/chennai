@@ -35,6 +35,7 @@ pub mod ground;
 pub mod group;
 pub mod redact;
 pub mod markdown;
+pub mod mentor;
 pub mod rate;
 pub mod record;
 pub mod state;
@@ -391,6 +392,8 @@ pub struct AgentCtx {
     /// `CHENNAI_TOKEN_BUDGET`. The orchestrator only raises a notice when it is exceeded
     /// (default 256,000); `audit` shares it between its stages (default 2,000,000).
     pub token_budget: u64,
+    /// Let the model write and run fuzz targets. Only `--allow-fuzz` sets it.
+    pub fuzz: bool,
 }
 
 /// The execution resources a tool needs, independent of any LLM provider.
@@ -409,6 +412,8 @@ pub struct ToolEnv<'a> {
     pub process_note: Option<&'a Arc<Mutex<ProcessNote>>>,
     /// Holds the BOM evidence, so that it is read once in a run.
     pub run: Option<&'a Arc<Mutex<record::RunRecord>>>,
+    /// The person allowed fuzz runs.
+    pub fuzz: bool,
 }
 
 impl ToolEnv<'_> {
@@ -462,6 +467,7 @@ impl AgentCtx {
             max_subagents: config.max_subagents,
             turn_budget: config.turn_budget,
             token_budget: config.token_budget,
+            fuzz: config.allow_fuzz,
         }
     }
 
@@ -496,6 +502,7 @@ impl AgentCtx {
             max_subagents: 0,
             turn_budget: 0,
             token_budget: 0,
+            fuzz: false,
         }
     }
 
@@ -510,6 +517,7 @@ impl AgentCtx {
             findings: Some(&self.findings),
             process_note: Some(&self.process_note),
             run: Some(&self.run),
+            fuzz: self.fuzz,
         }
     }
 }
@@ -786,7 +794,11 @@ pub struct ToolExecResult {
 }
 
 pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) -> ToolExecResult {
+    if let Some(why) = invalid_arguments(input) {
+        return ToolExecResult { call_id: call_id.into(), content: why, is_error: true };
+    }
     let result = match name {
+        mentor::HELP => wrap_result(call_id, mentor::help(mentor::Source::from(env.engine.is_some(), env.backend.map(|b| b.backend_name())), input)),
         "atom_traversal_docs" => traversal_docs_dispatch(call_id, input),
         "atom_summary" => engine_request(env, call_id, "summary", input),
         "atom_query" => engine_request(env, call_id, "query", input),
@@ -871,6 +883,10 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
             backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
         }
         "atom_package_uses" => wrap_result(call_id, package_uses(env, input)),
+        name if crate::fuzz::client::is_tool(name) => {
+            let project = source_root_path(env);
+            wrap_result(call_id, crate::fuzz::client::call(&project, env.fuzz, name, input, env.findings.map(|f| &**f)))
+        }
         "bom_query" => bom_query_dispatch(env, call_id, input),
         "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
@@ -1113,6 +1129,81 @@ fn wrap_result(call_id: &str, result: Result<String, String>) -> ToolExecResult 
         Ok(content) => ToolExecResult { call_id: call_id.into(), content, is_error: false },
         Err(content) => ToolExecResult { call_id: call_id.into(), content, is_error: true },
     }
+}
+
+/// The key that stands in a call for arguments that are no JSON, with the reason.
+pub const INVALID_ARGUMENTS: &str = "invalid_arguments";
+
+/// The arguments of a call. Those that are no JSON are often cut off, and the tool has to say so: with none
+/// at all the model would be told that it left something out.
+pub(crate) fn call_arguments(text: &str) -> Value {
+    if text.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str(text).unwrap_or_else(|_| {
+        let text = escaped(text);
+        serde_json::from_str(&text).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: not_json(&text, &e) }))
+    })
+}
+
+/// Why arguments are no JSON, with the words before the mistake: a model cannot count to a column, and
+/// without them it makes the same mistake again.
+fn not_json(text: &str, e: &serde_json::Error) -> String {
+    let length = text.len();
+    if e.is_eof() {
+        return format!("{e}, after {length} characters. They were cut off. Send the call again, and make it shorter");
+    }
+    // No line end is left in a string, and the lines between are few.
+    let line: usize = text.split_inclusive('\n').take(e.line().saturating_sub(1)).map(str::len).sum();
+    let at = text.floor_char_boundary((line + e.column()).min(length));
+    let (before, after) = (text.floor_char_boundary(at.saturating_sub(120)), text.floor_char_boundary((at + 40).min(length)));
+    format!(
+        "{e}, of {length} characters. The mistake is at or shortly before the mark <<HERE>> in: {}<<HERE>>{}\nMost often a quote inside a string there \
+         has no backslash. Write each quote of a text as \\\" and correct all such places",
+        &text[before..at],
+        &text[at..after]
+    )
+}
+
+/// Arguments with the escapes that a model forgets when it writes code into a string: a backslash that
+/// begins no escape of JSON stands for itself, as does a line end or a tab.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut inside = false;
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            '"' => inside = !inside,
+            '\\' if inside => {
+                let after = rest.as_str();
+                let code = || after.as_bytes().get(1..5).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+                match after.chars().next() {
+                    Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't') => {}
+                    Some('u') if code() => {}
+                    _ => {
+                        out.push_str("\\\\");
+                        continue;
+                    }
+                }
+                out.push(c);
+                out.extend(rest.next());
+                continue;
+            }
+            c if inside && c < ' ' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What the model is told of such a call.
+pub fn invalid_arguments(input: &Value) -> Option<String> {
+    let why = input[INVALID_ARGUMENTS].as_str()?;
+    Some(format!("the arguments of this call are not valid JSON: {why}. Nothing of the call was used"))
 }
 
 /// Maximum bytes of tool result content sent back to the LLM per tool call.
@@ -1491,6 +1582,8 @@ const RESULT_TOOLS: &[&str] = &["report_finding", "process_note"];
 
 /// How often a run asks for the rest of a reply that reached the output limit.
 const MAX_CONTINUATIONS: u32 = 2;
+/// How often a stage that has to answer with a call is asked for it again.
+const MAX_REMINDERS: u32 = 2;
 /// The least output limit after such a reply. Models that reason at length need it, and some
 /// endpoints refuse it from the start.
 const CONTINUED_MAX_TOKENS: u32 = 32_768;
@@ -1566,6 +1659,9 @@ pub(crate) fn drive(
     let mut last_turn = false;
     let mut max_tokens = ctx.max_tokens;
     let mut continued = 0;
+    let mut reminded = 0;
+    let mut effort = turns.effort;
+    let mut coach = mentor::Coach::new(turns.tools);
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
         return ending;
     }
@@ -1601,7 +1697,7 @@ pub(crate) fn drive(
                 messages: transcript.messages(),
                 max_tokens,
                 no_thinking: ctx.no_thinking,
-                effort: turns.effort,
+                effort,
                 model: turns.model,
                 cancel: &ctx.cancel,
             },
@@ -1638,6 +1734,7 @@ pub(crate) fn drive(
                 _ => None,
             })
             .collect();
+        let text_size = text.len();
         if !text.is_empty() {
             ending.text.push_str(&text);
             ending.last_text = text;
@@ -1648,6 +1745,7 @@ pub(crate) fn drive(
                 _ => None,
             })
             .collect();
+        let cut_in_thinking = calls.is_empty() && text_size < 80;
         let mut content = result.content;
         // A reply cut off inside its thinking has no signature for it, and cannot be sent back.
         if outcome == TurnOutcome::Stop(StageStatus::Truncated)
@@ -1658,6 +1756,22 @@ pub(crate) fn drive(
         transcript.push_assistant(content);
         if let Some((prompt, reply)) = result.usage {
             transcript.measured(u64::from(prompt) + u64::from(reply));
+        }
+
+        // A model can write its call as text, which nobody can run, or stop after it said what it will do.
+        let unanswered = calls.is_empty() && matches!(outcome, TurnOutcome::RunTools | TurnOutcome::Stop(StageStatus::Completed));
+        if unanswered && turns.answer.is_some_and(|a| !a.given.get()) && !last_turn && reminded < MAX_REMINDERS {
+            reminded += 1;
+            transcript.push_user(&format!(
+                "{}\nYou ended without an answer. Only a call of {} counts, and text does not, also when it looks like a call. Make the call now, with everything in it.",
+                transcript::CUT_PREFIX,
+                result_tools.join(" or ")
+            ));
+            if let Some(limits) = turns.limits {
+                let used = budget::weighted_tokens(&sink.own.snapshot());
+                last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
+            }
+            continue;
         }
 
         match outcome {
@@ -1672,6 +1786,10 @@ pub(crate) fn drive(
                 {
                     continued += 1;
                     max_tokens = max_tokens.max(CONTINUED_MAX_TOKENS);
+                    // All of it went into reasoning, and the next reply would end in the same way.
+                    if cut_in_thinking {
+                        effort = "low";
+                    }
                     transcript.push_user(&format!(
                         "{}\nYour last reply reached the output limit. Go on from where it stopped, \
                          and keep your reasoning short.",
@@ -1692,6 +1810,7 @@ pub(crate) fn drive(
                     .cloned()
                     .collect();
                 let mut results = run(&allowed);
+                coach.look(&allowed, &mut results);
                 for (id, _, _) in &calls {
                     match results.iter().position(|r| r.call_id == *id) {
                         Some(i) => {
@@ -2326,10 +2445,27 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         };
         let result = dispatch_tool(&ctx.tool_env(), "id1", "nonexistent_tool", &serde_json::json!({}));
         assert!(result.is_error);
         assert!(result.content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn a_call_that_was_cut_off_is_named_as_such() {
+        assert_eq!(call_arguments(" "), json!({}));
+        assert_eq!(call_arguments(r#"{"a":1}"#), json!({"a": 1}));
+        // Code with escapes of its own that were not escaped again, and a line end as it is.
+        assert_eq!(call_arguments("{\"a\":\"x\\x00 \\d \\u{1} \\u0041 \\n \\\\ \\\" \n\"}"), json!({"a": "x\\x00 \\d \\u{1} A \n \\ \" \n"}));
+        assert!(invalid_arguments(&call_arguments(r#"{"a":"\"#)).is_some());
+        assert!(invalid_arguments(&json!({})).is_none());
+        // The place is shown with the words around it.
+        let text = format!(r#"{{"path":"a.tf","content":"{}\nmodule "net" {{}}"}}"#, "é".repeat(300));
+        let why = invalid_arguments(&call_arguments(&text)).unwrap();
+        assert!(why.contains(r#"module "n<<HERE>>et" {}"#) && why.len() < 800, "{why}");
+        let why = invalid_arguments(&call_arguments(r#"{"files":[{"path":"harness/ma"#)).unwrap();
+        assert!(why.contains(" characters") && why.contains("Send the call again"), "{why}");
     }
 
     #[test]
@@ -2344,6 +2480,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         let result = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({"action": "get"}));
         assert!(!result.is_error);
@@ -2362,6 +2499,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         let append = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2386,6 +2524,7 @@ mod tests {
             findings: None,
             process_note: Some(&note),
             run: None,
+            fuzz: false,
         };
         dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2418,6 +2557,7 @@ mod tests {
             findings: None,
             process_note: None,
             run: None,
+            fuzz: false,
         };
         let ask = |env: &ToolEnv| dispatch_tool(env, "id", "bom_query", &json!({})).content;
         assert!(ask(&env(Some(reports.path()))).contains("okhttp"));
@@ -2449,6 +2589,7 @@ mod tests {
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
+            fuzz: false,
         };
         let result = dispatch_tool(&ctx.tool_env(), "id1", "bom_query", &serde_json::json!({"query": "express"}));
         assert!(!result.is_error);

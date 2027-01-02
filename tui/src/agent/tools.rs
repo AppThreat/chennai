@@ -9,13 +9,18 @@ use serde_json::{json, Value};
 /// The tools a session offers: atom's when an atom is open, the loaded backend's, and the shared
 /// ones.
 pub fn session_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
-    match (ctx.engine.is_some(), ctx.backend.as_ref()) {
+    let mut tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
         // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
         (true, Some(backend)) => atom_plus_backend_tool_definitions(backend),
         (false, Some(backend)) => backend_tool_definitions(backend),
         (true, None) => all_tool_definitions(),
         (false, None) => non_atom_tool_definitions(),
+    };
+    if ctx.engine.is_some() || ctx.backend.is_some() {
+        tools.push(super::mentor::help_tool());
     }
+    tools.append(&mut crate::fuzz::client::tools(ctx.fuzz));
+    tools
 }
 
 /// Return the tool definitions for a given backend (shell + backend-specific).
@@ -98,8 +103,8 @@ pub fn non_atom_tool_definitions() -> Vec<Value> {
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
 pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
     // Every definition is sent with every turn, so only what one claim needs is here.
-    const READ_ONLY: [&str; 11] = [
-        "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
+    const READ_ONLY: [&str; 12] = [
+        super::mentor::HELP, "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
         "atom_reaches", "atom_trace_back", "atom_access_map", "atom_detail", "ripgrep", "read_file",
     ];
     session_tool_definitions(ctx)
@@ -968,7 +973,8 @@ fn report_finding_tool() -> Value {
         "name": "report_finding",
         "description": "Record a security finding and have it checked. A finding is something an attacker gains from: \
 untrusted input that reaches a call which is safe as written, such as a query with bound parameters or \
-a fixed program with an argument list, is not one. Record a weakness once, at the place where it does \
+a fixed program with an argument list, is not one, nor is an error that nobody handles or an empty \
+setting when you cannot say who gains what from it. Record a weakness once, at the place where it does \
 harm. Give the title, severity, confidence, \
 CWE, source and sink, and what proves them: `proof_expr`, a chen data-flow expression, when an atom \
 is open (the expression you would give atom_reaches or atom_flows), or `proof_ref`, the slice or \

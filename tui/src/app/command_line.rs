@@ -471,6 +471,7 @@ impl App {
                     findings: None,
                     process_note: None,
                     run: None,
+                    fuzz: false,
                 };
                 let res = crate::agent::dispatch_tool(&env, "repl", &name, &input);
                 Outcome::Text(name, res.content, res.is_error)

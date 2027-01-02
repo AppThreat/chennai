@@ -84,6 +84,24 @@ The page shows the diff with each remark below its line and the exact columns ma
 | `P` | Post the chosen remarks on GitHub, after a question |
 | Esc | Close the page |
 
+### Fuzzing
+
+`:fuzz` or Ctrl+T `f` opens the targets, runs and results of [fuzzing](fuzzing.md). A run goes on beside the interface, as the other workflows do. Before code of the project is executed the page says what will run and where, and asks. `h` has recon and hunters look for what to fuzz, and `v` has the refuter look at a result.
+
+![A run with two confirmed results, and the input, stack and output of one](images/terminal-fuzz.svg)
+
+| Key | Action |
+| --- | --- |
+| `w` | Write the harness with the model |
+| `t` | Write it from a template |
+| `r` | Run the chosen target |
+| `p` / `s` | Pause the run, or stop it and judge what it has |
+| `c` | Go on with a paused run |
+| `a` | Repeat the input of the chosen result |
+| `m` | Make its input smaller |
+| `o` | Open the code in your editor |
+| Esc | Close the page |
+
 ## The palette
 
 Ctrl+P searches everything by what it does or says: views, keys, REPL commands, BOM components, project memory, session files, starter questions, slash commands, tools and findings. Enter runs the chosen entry.
@@ -191,6 +209,7 @@ The keys after Ctrl+T:
 | `q` | Ask several agents a question |
 | `b` | Make an SBOM |
 | `c` | [Review](#reviewing-a-change) a pull request, a commit or your changes |
+| `f` | [Fuzz](#fuzzing) code that reads input |
 | `j` | Open the workflows page |
 | `k` | Stop the workflows of this project |
 | `v` | Open the agent in [a pane of its own](terminals.md#a-pane-for-the-agent), also `:agent-pane` |

@@ -82,6 +82,11 @@ impl Backend for GolemCtx {
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         crate::views::golem(&self.report.report, &self.source_root, view)
     }
+    fn names_in(&self, file: &str) -> Vec<(String, i64)> {
+        let report = &self.report.report;
+        let place = |v: &Value| (v["range"]["start"]["filename"].as_str().unwrap_or_default().to_string(), v["range"]["start"]["line"].as_i64().unwrap_or(0));
+        crate::shared::backend::names(file, &self.source_root, [(&report["imports"], "path"), (&report["usages"], "qualifiedName")], place)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 

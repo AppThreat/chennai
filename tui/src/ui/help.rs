@@ -67,6 +67,7 @@ pub fn rows(app: &App, width: usize) -> Vec<Row> {
     entry(&mut rows, ":triage".into(), "The undecided findings one at a time");
     entry(&mut rows, ":compare".into(), "What the latest scan or audit found that the one before it did not");
     entry(&mut rows, ":review".into(), "A review of your changes, or of what is named after it, such as 26 for a pull request");
+    entry(&mut rows, ":fuzz".into(), "Readers of input that are worth fuzzing, and the runs with what they found");
     for view in View::ALL {
         entry(&mut rows, view.command().into(), view.what());
     }

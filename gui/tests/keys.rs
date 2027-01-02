@@ -136,6 +136,27 @@ fn taken_by_a_review(rt: &mut Runtime<State>, candidates: &[Key]) -> Vec<String>
     taken.try_iter().collect()
 }
 
+/// The keys of `candidates` that the page of fuzz targets takes, of which the one that closes it is last.
+fn taken_by_fuzz(rt: &mut Runtime<State>, candidates: &[Key]) -> Vec<String> {
+    let (tx_taken, taken) = std::sync::mpsc::channel();
+    let candidates: Vec<Key> = candidates.iter().filter(|k| **k != Key::Escape).cloned().chain([Key::Escape]).collect();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.go(Section::Workflows);
+        for key in candidates {
+            if s.workflows.fuzz.is_none() {
+                s.open_fuzz(tx);
+            }
+            let name = keys::name(&key);
+            if views::key(s, &KeyEvent { key, mods: Mods::default() }, tx) {
+                tx_taken.send(name.expect("a key with a name")).unwrap();
+            }
+        }
+        assert!(s.workflows.fuzz.is_none(), "Esc closes the page");
+    });
+    settle(rt);
+    taken.try_iter().collect()
+}
+
 /// Each key that a section takes is in the list that `?` shows, and each listed one is taken.
 #[test]
 fn the_list_of_keys_and_what_the_sections_take_agree() {
@@ -177,6 +198,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                         s.workflows.chosen = Some(Item::Past(folder.clone()));
                         // One key is of the page of a comparison, the others are of the runs.
                         s.close_comparison();
+                        s.close_fuzz();
                         if key == Key::Text("u".into()) {
                             s.compare_run(Item::Past(folder), tx);
                         }
@@ -206,6 +228,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
         }
         if section == Section::Workflows {
             taken.extend(taken_by_a_review(&mut rt, &candidates));
+            taken.extend(taken_by_fuzz(&mut rt, &candidates));
         }
         let listed: BTreeSet<String> = keys::KEYS
             .iter()

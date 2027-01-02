@@ -22,12 +22,16 @@ const NOT_SOURCE: [&str; 6] = [".git", ".chen", "node_modules", "target", ".venv
 /// Copy the files of a project: what git tracks or would track, else every file. Symlinks are left
 /// out, so nothing in a copy leads out of it. Returns the relative names.
 pub fn copy_project(from: &Path, to: &Path) -> Result<Vec<String>, String> {
+    copy_files(from, to, project_files(from)?)
+}
+
+/// The relative names of the files of a project: what git tracks or would track, else every file.
+pub fn project_files(from: &Path) -> Result<Vec<String>, String> {
     let listed = git_text(from, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).ok();
-    let files: Vec<String> = match listed.filter(|l| !l.is_empty()) {
-        Some(list) => list.split('\0').filter(|f| !f.is_empty()).map(String::from).collect(),
-        None => walk(from, &NOT_SOURCE)?,
-    };
-    copy_files(from, to, files)
+    match listed.filter(|l| !l.is_empty()) {
+        Some(list) => Ok(list.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()),
+        None => walk(from, &NOT_SOURCE),
+    }
 }
 
 /// Copy a copy. What is source was settled when the first one was made, so nothing is left out.

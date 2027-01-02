@@ -30,6 +30,23 @@ pub struct Surface {
     #[serde(skip_serializing_if = "Option::is_none")]
     endpoints: Option<String>,
     pub not_assessed: Vec<String>,
+    /// Every function that a path goes through, for who asks about one of them.
+    #[serde(skip)]
+    pub on_path: Vec<OnPath>,
+}
+
+/// A function that input gets to on its way to a dangerous call.
+#[derive(Debug, Default)]
+pub struct OnPath {
+    pub function: String,
+    pub file: String,
+    /// What the analyzer calls the input.
+    pub input: BTreeSet<String>,
+    /// The functions that the input enters, with their places.
+    pub from: BTreeSet<String>,
+    pub calls: Vec<Reached>,
+    /// The packages on the way, as purls of the SBOM.
+    pub packages: BTreeSet<String>,
 }
 
 /// A function that input enters.
@@ -43,7 +60,7 @@ pub struct Entry {
     pub reaches: Vec<Reached>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reached {
     pub kind: String,
     pub call: String,
@@ -70,6 +87,7 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
     let Listed { analyzer, candidates, gaps, mut notes, .. } = listed(ctx, set)?;
     let mut entries: BTreeMap<Function, Entry> = BTreeMap::new();
     let mut through: BTreeMap<Function, (BTreeSet<Function>, BTreeSet<Place>)> = BTreeMap::new();
+    let mut on_path: BTreeMap<Function, OnPath> = BTreeMap::new();
     let is_dangerous = |category: &str| {
         let sinks = set.rules.iter().flat_map(|r| r.sinks);
         sinks.into_iter().any(|s| s.analyzer == analyzer.name && s.category == category)
@@ -103,10 +121,25 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
         }
         let from = (first.file.clone(), first.method.clone());
         let place = (last.file.clone(), last.line);
+        let input: Vec<String> =
+            candidate.ends.source.split(' ').filter(|t| !t.is_empty() && !t.contains(':')).map(String::from).collect();
+        let kind = Some(candidate.ends.sink).filter(|k| k != own::ANY_TAG).unwrap_or_default();
+        let call = Reached { kind: kind.clone(), call: candidate.ends.call, file: place.0.clone(), line: place.1 };
+        let entered = format!("{} ({}{})", name(&first.method), first.file, first.line.map_or(String::new(), |l| format!(":{l}")));
         for step in &steps {
             let (starts, ends) = through.entry((step.file.clone(), step.method.clone())).or_default();
             starts.insert(from.clone());
             ends.insert(place.clone());
+            let passed = on_path.entry((step.file.clone(), step.method.clone())).or_insert_with(|| OnPath {
+                function: step.method.clone(),
+                file: step.file.clone(),
+                ..Default::default()
+            });
+            passed.input.extend(input.iter().cloned());
+            passed.from.insert(entered.clone());
+            if !passed.calls.contains(&call) {
+                passed.calls.push(call.clone());
+            }
         }
         let entry = entries.entry(from).or_insert_with(|| Entry {
             function: first.method.clone(),
@@ -116,18 +149,12 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
             reaches: Vec::new(),
         });
         entry.line = entry.line.min(first.line).or(first.line);
-        entry.input.extend(candidate.ends.source.split(' ').filter(|t| !t.is_empty() && !t.contains(':')).map(String::from));
-        let kind = Some(candidate.ends.sink).filter(|k| k != own::ANY_TAG);
+        entry.input.extend(input);
         match entry.reaches.iter_mut().find(|r| (&r.file, r.line) == (&place.0, place.1)) {
             // A call can have a kind and be named by a rule as well.
-            Some(known) if known.kind.is_empty() => known.kind = kind.unwrap_or_default(),
+            Some(known) if known.kind.is_empty() => known.kind = kind,
             Some(_) => {}
-            None => entry.reaches.push(Reached {
-                kind: kind.unwrap_or_default(),
-                call: candidate.ends.call,
-                file: place.0,
-                line: place.1,
-            }),
+            None => entry.reaches.push(call),
         }
     }
     let mut entries: Vec<Entry> = entries.into_values().collect();
@@ -158,6 +185,7 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
         quiet: quiet(ctx, &seen),
         endpoints: ctx.backend.as_ref().map(|b| b.query("endpoints", None, 200)).filter(|text| text.contains('\n')),
         not_assessed: notes,
+        on_path: on_path.into_values().collect(),
     })
 }
 
@@ -199,6 +227,7 @@ impl Surface {
             self.analyzer = format!("{}, {}", self.analyzer, other.analyzer);
         }
         self.entries.extend(other.entries);
+        self.on_path.extend(other.on_path);
         sort_entries(&mut self.entries);
         self.hubs.extend(other.hubs);
         sort_hubs(&mut self.hubs);

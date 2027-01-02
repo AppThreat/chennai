@@ -36,6 +36,12 @@ pub struct Part {
 }
 
 impl Part {
+    /// Whether `file` of the project is analyzed with this part.
+    pub fn holds(&self, file: &str) -> bool {
+        let inside = self.directory.is_empty() || file.strip_prefix(&self.directory).is_some_and(|rest| rest.starts_with('/'));
+        inside && files::is_in(file, self.name)
+    }
+
     pub fn title(&self) -> String {
         match self.directory.as_str() {
             "" => self.name.to_string(),

@@ -349,10 +349,23 @@ pub fn write_patches(
         return Err("chennai patch needs a project directory with source code".into());
     }
     let reports_dir = reports_dir.map_or_else(|| default_reports_dir(&path), Path::to_path_buf);
+    let asked = report.is_some();
     let report = report.map_or_else(|| reports_dir.join("report.json"), Path::to_path_buf);
-    let (report, _) = Report::read(&report)?;
+    let read = Report::read(&report);
+    // A fuzz run keeps what it finds with the project, and writes no report there.
+    let kept = if asked { Vec::new() } else { chennai::fuzz::finding::kept(&path) };
+    let (mut findings, problem) = match read {
+        Ok((report, _)) => (report.findings, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    findings.retain(|f| !kept.iter().any(|k| k.fingerprint == f.fingerprint));
+    findings.extend(kept);
     let _recording = session::Recording::start(&path, &reports_dir);
-    let finding = agent::patch::find(&report.findings, id)?;
+    let finding = match (agent::patch::find(&findings, id), problem) {
+        (Ok(finding), _) => finding,
+        (Err(_), Some(problem)) => return Err(problem.into()),
+        (Err(why), None) => return Err(why.into()),
+    };
     if !config.enabled {
         return Err("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.".into());
     }

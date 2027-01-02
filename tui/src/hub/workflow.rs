@@ -55,6 +55,8 @@ pub enum Kind {
     Bom,
     /// Of what these words name, which are those of [`crate::reviews::Target`].
     Review(String),
+    /// Writing a fuzz target, or running it, which the person allowed.
+    Fuzz(crate::fuzz::page::Job),
 }
 
 impl Kind {
@@ -66,6 +68,7 @@ impl Kind {
             Kind::Question(_) => "question",
             Kind::Bom => "bom",
             Kind::Review(_) => "review",
+            Kind::Fuzz(_) => "fuzz",
         }
     }
 
@@ -77,6 +80,7 @@ impl Kind {
             Kind::Question(question) => question.clone(),
             Kind::Review(target) if target.is_empty() => "your changes".into(),
             Kind::Review(target) => target.clone(),
+            Kind::Fuzz(job) => job.about(),
             _ => String::new(),
         }
     }

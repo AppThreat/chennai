@@ -15,7 +15,7 @@ struct Prompt {
     without: &'static str,
 }
 
-const PROMPTS: [Prompt; 3] = [
+const PROMPTS: [Prompt; 4] = [
     Prompt {
         name: "review-change",
         description: "Review the current branch or a pull request for security",
@@ -42,6 +42,15 @@ const PROMPTS: [Prompt; 3] = [
         argument_description: "The suspected weakness, with its place in the code when that is known",
         with: "Find out whether this is true: {}",
         without: "Find out whether the weakness that was spoken of last is real.",
+    },
+    Prompt {
+        name: "fuzz",
+        description: "Fuzz a parser or another reader of input in a container",
+        skill: "chennai-fuzz",
+        argument: "target",
+        argument_description: "The function, file or program to fuzz",
+        with: "Fuzz this: {}",
+        without: "Find the code of this project that is most worth fuzzing, and fuzz it.",
     },
 ];
 

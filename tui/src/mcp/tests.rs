@@ -16,7 +16,7 @@ fn go_project() -> TempDir {
 
 fn server(dirs: &[&Path]) -> Server {
     let allowed = dirs.iter().map(|d| d.real_path().unwrap()).collect();
-    Server::new(Options { allowed, analysis: false, eval: false, exploits: false, exploit_image: None, engine: None })
+    Server::new(Options { allowed, analysis: false, eval: false, exploits: false, exploit_image: None, fuzz: false, engine: None })
 }
 
 fn call(server: &mut Server, name: &str, arguments: Value) -> (String, bool) {
@@ -79,11 +79,11 @@ fn messages_get_one_line_each_and_notifications_none() {
 
 #[test]
 fn free_expressions_are_offered_only_when_allowed() {
-    let options = |allow| Options { allowed: Vec::new(), analysis: allow, eval: allow, exploits: allow, exploit_image: None, engine: None };
+    let options = |allow| Options { allowed: Vec::new(), analysis: allow, eval: allow, exploits: allow, exploit_image: None, fuzz: allow, engine: None };
     let names = |allow| -> Vec<String> {
         tools::definitions(&options(allow)).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
     };
-    for name in ["evaluate", "scan", "prove_finding", "prove_bypass", "prove_access"].map(String::from) {
+    for name in ["evaluate", "scan", "prove_finding", "prove_bypass", "prove_access", "fuzz_prepare", "fuzz_run", "fuzz_stop", "fuzz_review", "fuzz_advisory"].map(String::from) {
         assert!(!names(false).contains(&name) && names(true).contains(&name));
     }
     let mut closed = server(&[]);
@@ -95,8 +95,42 @@ fn free_expressions_are_offered_only_when_allowed() {
 }
 
 #[test]
+fn a_target_is_listed_without_leave_and_written_only_with_it() {
+    let dir = go_project();
+    fs::write(dir.path().join("parse.go"), "package example\n\nfunc ParseHeader(data []byte) error {\n\treturn nil\n}\n").unwrap();
+    let source = dir.path().real_path().unwrap();
+    let open = |fuzz| {
+        let options = Options { allowed: vec![source.clone()], analysis: false, eval: false, exploits: false, exploit_image: None, fuzz, engine: None };
+        let mut server = Server::new(options);
+        ok(&mut server, "open_project", json!({"path": source}));
+        server
+    };
+    let mut closed = open(false);
+    let listed = ok(&mut closed, "fuzz_targets", json!({}));
+    assert!(listed.contains("ParseHeader") && listed.contains("--allow-fuzz"), "{listed}");
+    assert!(ok(&mut closed, "fuzz_results", json!({})).contains("no fuzz run"));
+    assert!(!source.join(".chen/fuzz").exists());
+    let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "fuzz_run", "arguments": {"target": "x"}}});
+    assert!(closed.answer(&asked).unwrap()["error"]["message"].as_str().unwrap().contains("unknown tool"));
+    // Nor by way of the code that both agents share.
+    let why = crate::fuzz::client::call(&source, false, "fuzz_run", &json!({"target": "x"}), None).unwrap_err();
+    assert!(why.contains("--allow-fuzz"), "{why}");
+
+    let mut open = open(true);
+    assert!(ok(&mut open, "fuzz_prepare", json!({"name": "header"})).contains("## The generator"));
+    let harness = json!([{"path": "harness/main.go", "content": "package main\nfunc main() {}\n"}, {"path": "seeds/a", "content": "a"}]);
+    let said = ok(&mut open, "fuzz_prepare", json!({"name": "header", "language": "go", "files": harness}));
+    assert!(said.contains("Nothing was run"), "{said}");
+    let outside = json!([{"path": "harness/../../x", "content": ""}]);
+    refused(&mut open, "fuzz_prepare", json!({"name": "header", "language": "go", "files": outside}));
+    assert!(ok(&mut open, "fuzz_targets", json!({})).contains("header"));
+    assert!(refused(&mut open, "fuzz_run", json!({"target": "../x"})).contains("name a target"));
+    assert!(refused(&mut open, "fuzz_stop", json!({"run": "x"})).contains("no fuzz run"));
+}
+
+#[test]
 fn every_tool_has_a_schema_that_strict_clients_accept() {
-    for tool in tools::definitions(&Options { allowed: Vec::new(), analysis: true, eval: true, exploits: true, exploit_image: None, engine: None }) {
+    for tool in tools::definitions(&Options { allowed: Vec::new(), analysis: true, eval: true, exploits: true, exploit_image: None, fuzz: true, engine: None }) {
         let name = tool["name"].as_str().unwrap();
         let properties = tool["inputSchema"]["properties"].as_object().unwrap();
         assert!(tool["description"].as_str().unwrap().len() > 20, "{name}");
@@ -290,7 +324,7 @@ fn a_prompt_brings_its_steps_and_the_rules() {
 fn a_scan_needs_a_folder_that_is_allowed() {
     let (inside, outside) = (go_project(), go_project());
     let allowed = vec![inside.path().real_path().unwrap()];
-    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, engine: None });
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, fuzz: false, engine: None });
     let text = refused(&mut server, "scan", json!({"path": outside.path()}));
     assert!(text.contains("--allow-dir"), "{text}");
     assert!(!outside.path().join(".chen").exists());
@@ -319,7 +353,7 @@ fn the_python_sample_is_scanned_through_the_server() {
     fs::write(dir.path().join("new.py"), page("new")).unwrap();
 
     let allowed = vec![dir.path().real_path().unwrap()];
-    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, engine: None });
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, fuzz: false, engine: None });
     let text = ok(&mut server, "scan", json!({"path": dir.path(), "since": "main"}));
     assert!(text.contains("1 asserted finding(s)") && text.contains("proven") && text.contains("new.py:7"), "{text}");
     assert!(!text.contains("old.py:7"), "{text}");
@@ -351,6 +385,7 @@ fn proof_over_the_protocol_for_a_recorded_finding() {
         eval: false,
         exploits: true,
         exploit_image: Some(IMAGE.into()),
+        fuzz: false,
         engine: None,
     });
     ok(&mut server, "open_project", json!({"path": source}));

@@ -42,7 +42,7 @@ workflows = 1
 | --- | --- | --- | --- | --- |
 | `provider` | `anthropic`, `openai` or `openai-compatible` | `anthropic` | `--provider` | `CHENNAI_PROVIDER` |
 | `model` | the name of a model | `claude-opus-5-6` | `--model` | `CHENNAI_MODEL` |
-| `base_url` | the address of the model's API | that of the provider | `--base-url` | `CHENNAI_BASE_URL`, then `ANTHROPIC_BASE_URL` |
+| `base_url` | the address of the model's API. One for OpenAI's API that ends in a version, such as `/v1` or `/v4`, is used as it is, and others get `/v1` | that of the provider | `--base-url` | `CHENNAI_BASE_URL`, then `ANTHROPIC_BASE_URL` |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` | `medium` | `--effort` | none |
 | `compaction_tokens` | a number of tokens | follows the context window of the model | none | none |
 | `conversations` | `true` or `false` | `true` | `--no-conversations` | none |
@@ -56,6 +56,8 @@ workflows = 1
 | `progress` | `auto` or `off` | `auto` | none | none |
 
 The provider has one more rule. When neither `--provider` nor `CHENNAI_PROVIDER` names one and `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` is set, the provider is `anthropic`, whatever the file says. A name that is none of the three counts as `anthropic`.
+
+The variables with which Claude Code is set up for another endpoint work for chennai too. When `ANTHROPIC_BASE_URL` is the address in use and nothing names a model, chennai uses the one of `ANTHROPIC_DEFAULT_OPUS_MODEL`. A name may end in `[1m]`, which stands for a context window of a million tokens: chennai then summarizes a conversation much later, and leaves the ending out of its requests.
 
 `compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty, Rex and tmux](terminals.md) what `terminal` does. `links` turns the [links on file places](terminals.md#links-on-file-places) off, and `progress` the [progress bar, window title and tmux status](terminals.md#progress-window-title-and-tmux-status).
 
@@ -99,8 +101,8 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--model NAME` | `claude-opus-5-6` | Name of the model |
 | `--api-key KEY` | from the environment | API key of the provider |
 | `--base-url URL` | none | Address of the API, for compatible endpoints |
-| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each |
-| `--no-thinking` | off | Leave the thinking block out of the request to the model |
+| `--effort LEVEL` | `medium` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`. Not every model accepts each, and a compatible endpoint that refuses it is asked without it. From `high` on, a model other than Claude may write up to 128,000 tokens a reply, because its thinking counts as output |
+| `--no-thinking` | off | Leave the thinking block out of the request to a Claude model, tell another model on an Anthropic-compatible endpoint not to think, or send the effort `none` to an OpenAI-compatible one |
 | `--role-model ROLE=MODEL` | none | Model of one role (repeatable) |
 | `--role-effort ROLE=EFFORT` | none | Effort of one role (repeatable) |
 | `--system-prompt PATH` | none | A file whose text replaces the built-in system prompt |
@@ -109,6 +111,7 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--sandbox MODE` | `off` | Run analyzers and other programs in a [sandbox](sandbox.md): `off`, `auto` or `require` |
 | `--export LIST` | none | In runs without the interface, also write `html`, `sarif`, `vdr` or `advisory` files |
 | `--min-severity LEVEL` | none | Leave lower severities out of the Markdown reports and exports |
+| `--allow-fuzz` | off | Let the agent write fuzz targets and [run them](fuzzing.md) in containers. This executes code of the project, and no setting or variable can turn it on |
 | `--no-conversations` | off | Do not keep questions and answers below `.chen` |
 | `--debug` | off | Log tool calls to `.chen/chennai-debug-logs/` |
 
@@ -127,6 +130,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `--provider`, `--model`, `--api-key`, `--base-url`, `--effort`, `--no-thinking` | The model, as for `chennai` |
 | `--orchestrate`, `--role-model`, `--role-effort`, `--max-subagents`, `--turn-budget`, `--token-budget` | Orchestration, as for `chennai` |
 | `--min-severity`, `--export` | Reports and exports, as for `chennai` |
+| `--allow-fuzz` | As for `chennai`. The page Fuzz asks by itself and does not need it |
 | `--theme NAME` | `light`, `dark`, `system`, `ghostty` or the name of a theme. It is remembered in `gui.json`. Without it, what was chosen in the window counts, then `theme` of config.toml |
 | `--terminal NAME` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)) |
 
@@ -141,6 +145,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai scan`, `doctor`, `analyze`, `surface`, `explain`, `test-rules` | [Scanning](scan.md) |
 | `chennai triage` | [Triage](triage.md) |
 | `chennai audit`, `patch`, `threat-model` | [Audits](audit.md) |
+| `chennai fuzz` | [Fuzzing](fuzzing.md) |
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
 | `chennai memory` | [What chennai remembers](memory.md) |
@@ -162,6 +167,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `ANTHROPIC_API_KEY` | Key for the anthropic provider |
 | `ANTHROPIC_AUTH_TOKEN` | Used when `ANTHROPIC_API_KEY` is not set, as Claude Code and compatible gateways set it. It also selects the anthropic provider |
 | `ANTHROPIC_BASE_URL` | Address of the Anthropic API, when `CHENNAI_BASE_URL` is not set. It also selects the anthropic provider |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | The model, when `ANTHROPIC_BASE_URL` is in use and no model is named |
 | `OPENAI_API_KEY` | Key for the openai provider |
 | `CHENNAI_PROVIDER` | Same as `--provider` |
 | `CHENNAI_MODEL` | Same as `--model` |
@@ -240,7 +246,7 @@ A sandboxed program may read the toolchains where these point, so that it finds 
 | `XDG_CONFIG_HOME`, `GHOSTTY_RESOURCES_DIR` | Where the desktop interface looks for Ghostty's settings and themes |
 | `XDG_CONFIG_HOME`, `CODEX_HOME` | Where `chennai setup agents` finds the settings of OpenCode and Codex |
 
-A desktop interface that was started from the Finder or a desktop entry has a short environment. It then asks your login shell once, takes its `PATH`, and takes these when it has none of its own: `JAVA_HOME`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `CHENNAI_PROVIDER`, `CHENNAI_MODEL`, `CHENNAI_BASE_URL` and `CHENNAI_TERMINAL`. Other variables that only your shell sets do not reach it.
+A desktop interface that was started from the Finder or a desktop entry has a short environment. It then asks your login shell once, takes its `PATH`, and takes these when it has none of its own: `JAVA_HOME`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `OPENAI_API_KEY`, `CHENNAI_PROVIDER`, `CHENNAI_MODEL`, `CHENNAI_BASE_URL` and `CHENNAI_TERMINAL`. Other variables that only your shell sets do not reach it.
 
 ### Ghostty, Rex and tmux
 
