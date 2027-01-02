@@ -6,6 +6,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../fuzz-runner"
 mkdir -p dist
+# Git for Windows has a program of its own named link, which stands before the linker of Visual Studio.
+if [ -n "${VCToolsInstallDir:-}" ]; then
+  PATH="$(cygpath -u "$VCToolsInstallDir")/bin/Hostx64/x64:$PATH"
+fi
 for processor in x86_64 aarch64; do
   target="$processor-unknown-linux-musl"
   rustup target add "$target" > /dev/null
