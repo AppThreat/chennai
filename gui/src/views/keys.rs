@@ -129,6 +129,7 @@ pub const KEYS: &[Line] = &[
     line(WORKFLOWS, "r  c  p  s", "In fuzz: run, go on, pause, stop and judge", &["r", "c", "p", "s"]),
     line(WORKFLOWS, "w  t", "In fuzz: have a model write a harness, or use a template", &["w", "t"]),
     line(WORKFLOWS, "a  m", "In fuzz: repeat a result, make its input smaller", &["a", "m"]),
+    line(WORKFLOWS, "h  v", "In fuzz: have hunters look for targets, try to disprove a result", &["h", "v"]),
     line(AGENT, "/", "Go to the question", &["/"]),
     line(AGENT, "F2", "Rename the conversation", &[]),
     line(AGENT, "h", "Open an earlier conversation", &["h"]),

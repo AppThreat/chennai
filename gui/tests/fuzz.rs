@@ -74,7 +74,7 @@ fn a_harness_is_written_without_a_question_and_runs_only_after_one() {
     let (mut rt, root) = window(dir.path());
     click(&mut rt, "start-fuzz");
     wait(&mut rt, |rt| tree(rt).contains("ParseOrder"));
-    assert_eq!(can_do(&rt), [Act::Write, Act::Template]);
+    assert_eq!(can_do(&rt), [Act::Write, Act::Template, Act::Hunt]);
     letter(&mut rt, "t");
     wait(&mut rt, |_| asked(dir.path()).contains("prepare"));
     assert!(!asked(dir.path()).contains("--allow-fuzz"), "{}", asked(dir.path()));
@@ -82,7 +82,7 @@ fn a_harness_is_written_without_a_question_and_runs_only_after_one() {
     // The page follows what the run wrote.
     let name = rt.state.workflows.fuzz.as_ref().unwrap().known().unwrap().targets[0].name.clone();
     harness(&root, &name);
-    wait(&mut rt, |rt| can_do(rt) == [Act::Run]);
+    wait(&mut rt, |rt| can_do(rt) == [Act::Run, Act::Hunt]);
     letter(&mut rt, "r");
     assert!(rt.state.modal() && has(&rt, "fuzz-confirm-run") && tree(&rt).contains("harness/main.go"));
     assert!(!asked(dir.path()).contains("--allow-fuzz"));
@@ -128,6 +128,6 @@ fn a_run_shows_its_results_and_that_nothing_found_is_not_safe() {
     let said = tree(&rt);
     assert!(said.contains(chennai::fuzz::words::NOT_SAFE), "{said}");
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(can_do(&rt), [Act::Repeat, Act::Minimize]);
+    assert_eq!(can_do(&rt), [Act::Repeat, Act::Minimize, Act::Review]);
     assert!(!tree(&rt).contains('\u{202e}'));
 }
