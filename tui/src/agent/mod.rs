@@ -1560,6 +1560,8 @@ const RESULT_TOOLS: &[&str] = &["report_finding", "process_note"];
 
 /// How often a run asks for the rest of a reply that reached the output limit.
 const MAX_CONTINUATIONS: u32 = 2;
+/// How often a stage that has to answer with a call is asked for it again.
+const MAX_REMINDERS: u32 = 2;
 /// The least output limit after such a reply. Models that reason at length need it, and some
 /// endpoints refuse it from the start.
 const CONTINUED_MAX_TOKENS: u32 = 32_768;
@@ -1635,6 +1637,7 @@ pub(crate) fn drive(
     let mut last_turn = false;
     let mut max_tokens = ctx.max_tokens;
     let mut continued = 0;
+    let mut reminded = 0;
     let mut effort = turns.effort;
     let mut coach = mentor::Coach::new(turns.tools);
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
@@ -1731,6 +1734,22 @@ pub(crate) fn drive(
         transcript.push_assistant(content);
         if let Some((prompt, reply)) = result.usage {
             transcript.measured(u64::from(prompt) + u64::from(reply));
+        }
+
+        // A model can write its call as text, which nobody can run, or stop after it said what it will do.
+        let unanswered = calls.is_empty() && matches!(outcome, TurnOutcome::RunTools | TurnOutcome::Stop(StageStatus::Completed));
+        if unanswered && turns.answer.is_some_and(|a| !a.given.get()) && !last_turn && reminded < MAX_REMINDERS {
+            reminded += 1;
+            transcript.push_user(&format!(
+                "{}\nYou ended without an answer. Only a call of {} counts, and text does not, also when it looks like a call. Make the call now, with everything in it.",
+                transcript::CUT_PREFIX,
+                result_tools.join(" or ")
+            ));
+            if let Some(limits) = turns.limits {
+                let used = budget::weighted_tokens(&sink.own.snapshot());
+                last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
+            }
+            continue;
         }
 
         match outcome {

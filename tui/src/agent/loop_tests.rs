@@ -518,6 +518,43 @@ fn a_built_in_stage_can_still_answer_at_its_limit() {
 }
 
 #[test]
+fn a_stage_that_ends_without_its_answer_is_asked_for_it_again() {
+    // The stage says the answer as text and calls the tool at the given turn, or never.
+    for (answers_at, requests, status) in
+        [(1, 2, StageStatus::Completed), (2, 3, StageStatus::Completed), (9, 3, StageStatus::Completed)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(move |number, _| {
+            if number >= answers_at {
+                return Ok(thinking_and_call(number, "review_finding", json!({})));
+            }
+            Ok(("end_turn", vec![ContentBlock::Text("review_finding(verdict=refuted)".into())]))
+        });
+        let bodies = provider.bodies.clone();
+        let ctx = context(provider, Default::default(), dir.path());
+        let mut given = 0;
+        let mut dispatch = |id: &str, _: &str, _: &serde_json::Value| {
+            given += 1;
+            (super::ToolExecResult { call_id: id.into(), content: "ok".into(), is_error: false }, true)
+        };
+        let isolated = orchestrator::Isolated {
+            system: "Built-in prompt.",
+            tools: vec![json!({"name": "review_finding"})],
+            effort: None,
+            answer_tools: &["review_finding"],
+            dispatch: &mut dispatch,
+            heard: None,
+        };
+        let result = orchestrator::run_subagent_with(&ctx, "refuter", "The claim.", Limits::turns(8), Some(isolated));
+        assert_eq!(result.status, status, "{answers_at}");
+        assert_eq!(given, usize::from(answers_at < 9));
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), requests, "{answers_at}");
+        assert!(bodies[1].to_string().contains("Only a call of review_finding counts"));
+    }
+}
+
+#[test]
 fn an_audit_whose_stages_all_fail_assessed_nothing() {
     let run = |fail_from: usize| {
         let dir = tempfile::tempdir().unwrap();
