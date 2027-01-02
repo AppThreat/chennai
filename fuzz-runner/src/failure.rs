@@ -96,7 +96,7 @@ fn cut(text: &str) -> String {
 
 /// The largest file that a program may write. None of the inputs comes near it.
 pub const MAX_FILE: u64 = 64 << 20;
-const LARGE_FILE: &str = "wrote a file past the limit for its size";
+const LARGE_FILE: &str = "made a file larger than 64 MB";
 const FULL_DISK: &str = "filled the space that it may write to";
 
 /// What a failed write says of the limits here. Most programs get an error and not the signal.

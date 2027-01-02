@@ -81,7 +81,7 @@ fn shown(run: &Run, found: &Found) -> (&'static Effect, &'static str) {
         ("check", "CWE-918") => (&ASKS, "The input chose the host that is asked."),
         ("check" | "lost_result" | "difference", _) => (&MISLEADS, "The result is wrong or incomplete, and no error says so."),
         ("hang", _) => (&ENDS, "The program was still busy after ten seconds and had to be ended."),
-        ("writes", _) => (&ENDS, "The program wrote far more than the input holds, until a limit of the container stopped it. Where there is no such limit, the disk fills up."),
+        ("writes", _) => (&ENDS, "The program wrote, or reserved on the disk, far more than the input holds, until a limit of the container stopped it. Where there is no such limit, the disk fills up."),
         ("memory", _) => (&ENDS, "The program took memory out of all proportion to the input, until it or others beside it are ended."),
         ("panic" | "crash", cwe) if managed && cwe != "CWE-674" => {
             (&DISTURBS, "The code raised an error that no one meant. A caller that catches every error loses this input only. Where it ends the whole service, the effect on availability is high and not low.")

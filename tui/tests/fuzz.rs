@@ -213,7 +213,7 @@ fn a_reader_that_unpacks_without_a_limit_is_found() {
         let all = run["results"].as_array().unwrap();
         let found = all.iter().find(|r| r["verdict"] == "confirmed").unwrap_or_else(|| panic!("{language}: {run} {}", said(&output)));
         assert_eq!((found["kind"].as_str(), found["cwe"].as_str()), (Some("writes"), Some("CWE-409")), "{found}");
-        assert!(found["summary"].as_str().unwrap().starts_with("wrote a file past the limit for its size, for an input of "), "{found}");
+        assert!(found["summary"].as_str().unwrap().starts_with("made a file larger than 64 MB, for an input of "), "{found}");
         assert!(all.iter().all(|r| r["kind"] != "crash"), "{all:?}");
     }
 }
