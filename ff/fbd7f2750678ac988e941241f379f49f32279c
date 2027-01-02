@@ -1,0 +1,36 @@
+tui/src/fuzz/run.rs
+  s_82116b7ae85d2f::t_1395f8bb9a3aa7 84,781,1274
+  s_82116b7ae85d2f::t_9ac41eadb93696 85,317,399,422,434,780,782,928
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_9ac41eadb93696 38-39,75,108,132
+tui/src/fuzz/spec.rs
+  s_82116b7ae85d2f::t_9ac41eadb93696 153-155
+tui/src/fuzz/mod.rs
+  s_82116b7ae85d2f::t_9ac41eadb93696 124-126
+tui/agents/roles/fuzz-writer.md
+  s_82116b7ae85d2f::t_9ac41eadb93696 51
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_06da2775b08d63 84-87
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_06da2775b08d63 307-324
+  s_82116b7ae85d2f::t_9ac41eadb93696 66-71,82,104-105
+tui/src/fuzz/prepare.rs
+  s_82116b7ae85d2f::t_06da2775b08d63 516,529-530
+  s_82116b7ae85d2f::t_9ac41eadb93696 123-124,169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fffbd7f2750678ac988e941241f379f49f32279c",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
