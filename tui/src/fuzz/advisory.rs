@@ -8,7 +8,7 @@ use super::store::{self, hex};
 use super::refute::{Privileges, Review};
 use super::{Found, Run, Verdict, finding, known, languages, spec, words};
 use crate::agent::budget::Limits;
-use crate::agent::markdown::{clip, code_span, fence, inline, visible};
+use crate::agent::markdown::{clip, code_span, fence, inline, prose, visible};
 use crate::agent::orchestrator::{Isolated, run_subagent_with};
 use crate::agent::provider::AgentEvent;
 use crate::agent::review::dispatch_read_only;
@@ -310,7 +310,7 @@ fn kept_patch(project: &Path, run: &Run, found: &Found) -> Option<(String, Strin
 
 /// Paragraphs of a model, in which no markup of its own counts.
 fn said(text: &str) -> String {
-    text.split("\n\n").map(|p| inline(p.trim())).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+    text.split("\n\n").map(|p| prose(p.trim())).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 fn exposed(exposure: Exposure, needs: Privileges) -> &'static str {
@@ -381,12 +381,13 @@ fn text(project: &Path, run: &Run, found: &Found, told: Option<&Told>, options: 
         if told.not_security {
             out.push_str("The model takes this for a plain defect and not for a vulnerability.\n\n");
         }
-        if !told.entry.is_empty() {
+        // The review said so already.
+        if !told.entry.is_empty() && found.review.as_ref().is_none_or(|r| r.entry != told.entry) {
             out.push_str(&format!("The input enters at {}.\n\n", code_span(&told.entry)));
         }
     }
     match known::of(&known::known_reach(project), &run.file, &run.function).filter(|_| !run.function.is_empty()) {
-        Some(known) => out.push_str(&format!("The analysis of the code says of `{}`: {}. Whether this input gets there unchanged was not shown.\n\n", inline(&run.function), inline(&known.how))),
+        Some(known) => out.push_str(&format!("The analysis of the code says of {}: {}. Whether this input gets there unchanged was not shown.\n\n", code_span(&run.function), inline(&known.how))),
         None if found.review.as_ref().is_some_and(Review::upheld) => {}
         None => out.push_str("The run gave the input to the code with a harness. That others can send it was not shown by it.\n\n"),
     }
@@ -877,6 +878,17 @@ pub(super) mod tests {
         assert_eq!(of("pom.xml", pom), both("a", "1"));
         assert_eq!(of("Tool.csproj", "<Project><PropertyGroup><Version>3.1</Version></PropertyGroup></Project>"), both("Tool", "3.1"));
         assert!(in_manifest("Cargo.toml", "[workspace]\n").is_none() && in_manifest("package.json", "{").is_none());
+    }
+
+    #[test]
+    fn names_in_the_words_of_a_model_stay_code_and_nothing_else_does() {
+        assert_eq!(said("The check `if size_t < 0` in `read_all` is *wrong*."), "The check `if size_t < 0` in `read_all` is \\*wrong\\*.");
+        assert_eq!(said("`a` `b`"), "`a` `b`");
+        // Whatever does not close, or could close something else, is text.
+        for odd in ["one ` tick", "``a`` [x](y)", "`a``b`"] {
+            assert_eq!(said(odd), inline(odd), "{odd}");
+        }
+        assert_eq!(said("`a\n` <img src=x>"), "`a` \\<img src=x\\>");
     }
 
     #[test]

@@ -712,6 +712,29 @@ pub fn inline(text: &str) -> String {
     out
 }
 
+/// Untrusted text as one line of prose, in which names between backticks stay code.
+pub fn prose(text: &str) -> String {
+    let line = one_line(text);
+    // A name without an end, or a longer run of backticks, could take the text after it along.
+    if line.contains("``") || line.matches('`').count() % 2 == 1 {
+        return inline(&line);
+    }
+    let mut out = String::with_capacity(line.len());
+    for (at, part) in line.split('`').enumerate() {
+        if at % 2 == 1 {
+            out.push_str(&code_span(part));
+            continue;
+        }
+        // `inline` has no spaces at its ends, and those beside the code are wanted.
+        let space = |there: bool| if there { " " } else { "" };
+        let words = inline(part);
+        out.push_str(space(part.starts_with(' ')));
+        out.push_str(&words);
+        out.push_str(space(part.ends_with(' ') && !words.is_empty()));
+    }
+    out
+}
+
 fn longest_backtick_run(text: &str) -> usize {
     text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
 }

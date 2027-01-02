@@ -308,7 +308,7 @@ then nothing leaves your machine except what the model reads.
 #### Fuzzing
 
 "Fuzz" on the workflows page, or `f`, shows the targets, runs and results of [fuzzing](fuzzing.md). The buttons write a
-harness, run a target, pause or stop a run and go on with it, repeat an input and make it smaller. Before code of the
+harness, run a target, pause or stop a run and go on with it, repeat an input and make it smaller. "Hunt" sends a recon agent and hunters through the project, and "Try to disprove" has a model review the results. Before code of the
 project is executed the window says what will run and where, and asks. "Show the code" opens the place in Files.
 
 ![A confirmed result of a fuzz run with its input, stack and output](images/desktop-fuzz.png)
