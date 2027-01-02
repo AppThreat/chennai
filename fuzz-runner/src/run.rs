@@ -344,8 +344,15 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
                 // it is told to abort. Names are looked up for that, which takes a moment.
                 unsafe { libc::kill(pid, plan.ask) };
                 let asked = Instant::now();
-                while asked.elapsed() < Duration::from_millis(1500) {
+                // One that is short of memory takes longer to say it.
+                while asked.elapsed() < Duration::from_millis(3000) {
                     err_open = err_open && take(&mut stderr, |b| err.add(b));
+                    // A driver goes on after it said where it is, and it writes that in one piece.
+                    let said = err.text();
+                    if said.contains("Still running:\n    at ") || said.contains("(most recent call first):\n  File") {
+                        std::thread::sleep(Duration::from_millis(20));
+                        break;
+                    }
                     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
                     let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
                     unsafe { libc::waitid(libc::P_PID, pid as _, &mut info, flags) };

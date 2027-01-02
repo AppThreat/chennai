@@ -199,6 +199,8 @@ struct Search<'a> {
     last: PathBuf,
     count: u64,
     hangs: usize,
+    /// The longest that an input took which came to an end.
+    slowest: Duration,
     seen: HashSet<String>,
     ways: BTreeMap<String, usize>,
 }
@@ -218,8 +220,10 @@ impl Search<'_> {
             Some(server) => server,
             none => none.insert(Server::start(self.plan)?),
         };
-        // Where hangs are known, waiting as long for each further one would take most of the time.
-        let limit = Duration::from_millis(if self.hangs < SAME { self.plan.input_ms } else { self.plan.input_ms / 4 });
+        // Where hangs are known, waiting as long for each further one would take most of the time. What takes
+        // many times as long as the slowest input that ended is taken for one more of them.
+        let most = Duration::from_millis(self.plan.input_ms);
+        let limit = if self.hangs < SAME { most } else { (self.slowest * 10).clamp(most / 20, most / 4) };
         let start = Instant::now();
         let asked = writeln!(server.input, "{}", path.display()).and_then(|()| server.input.flush());
         let answer = if asked.is_ok() { server.answer(limit, self.plan.most_kb) } else { Answer::Ended };
@@ -229,6 +233,7 @@ impl Search<'_> {
                 let mut parts = line.split('\t').map(String::from);
                 let failed = (parts.next().as_deref() == Some("fail")).then(|| parts.next().unwrap_or_default());
                 let failed = failed.or_else(|| canary::seen());
+                self.slowest = self.slowest.max(took);
                 let places = parts.take(100_000).filter(|p| self.seen.insert(p.clone())).collect();
                 return Ok(Went { failed, places, took });
             }
@@ -353,6 +358,96 @@ fn stretch(search: &mut Search<'_>, all: &[(String, Vec<u8>)], known: &[Vec<u8>]
     Ok(())
 }
 
+/// Some lines over and over, where each copy has a name of its own and refers to the one before more than
+/// once: `class b1(b0, b0)`. What follows such names without remembering them does twice the work, or four
+/// times, with each layer.
+struct Layers {
+    before: Vec<u8>,
+    lines: Vec<u8>,
+    after: Vec<u8>,
+    name: Vec<u8>,
+    other: Vec<u8>,
+    between: &'static [u8],
+    times: usize,
+}
+
+fn is_name(word: &[u8]) -> bool {
+    !word.is_empty() && !word[0].is_ascii_digit() && word.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+/// `text` with `to` in the place of each whole word `from`.
+fn renamed(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let part = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    text.chunk_by(|a, b| part(a) == part(b)).flat_map(|w| if w == from { to } else { w }).copied().collect()
+}
+
+impl Layers {
+    fn of(bytes: &[u8], rng: &mut Rng) -> Option<Layers> {
+        let all: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+        let from = rng.below(all.len().max(1));
+        let to = (from + 1 + rng.below(3)).min(all.len());
+        let lines = all.get(from..to)?.concat();
+        let part = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+        let words: Vec<&[u8]> = lines.chunk_by(|a, b| part(a) == part(b)).filter(|w| is_name(w)).collect();
+        if words.is_empty() || lines.len() > 400 {
+            return None;
+        }
+        let (name, other) = (rng.pick(&words).to_vec(), rng.pick(&words).to_vec());
+        Some(Layers {
+            before: all[..from].concat(),
+            after: all[to..].concat(),
+            between: *rng.pick::<&[u8]>(&[b", ", b", ", b" ", b" + ", b" | ", b"\n"]),
+            times: 2 + rng.below(3),
+            name,
+            other,
+            lines,
+        })
+    }
+
+    fn deep(&self, count: usize) -> Vec<u8> {
+        let name = |n: usize| [&self.name[..], format!("{n}").as_bytes()].concat();
+        let mut out = [&self.before[..], &self.lines].concat();
+        for n in 1..=count {
+            let last = if n == 1 { self.name.clone() } else { name(n - 1) };
+            let refers = vec![last; self.times].join(self.between);
+            // A line that names only itself gets what it refers to after its name.
+            let layer = if self.name == self.other {
+                renamed(&self.lines, &self.name, &[&name(n)[..], self.between, &refers].concat())
+            } else {
+                // Each word by itself, so that one is not taken for the other.
+                let layer = renamed(&self.lines, &self.other, b"\x01");
+                let layer = renamed(&layer, &self.name, &name(n));
+                let at = layer.iter().position(|b| *b == 1).unwrap_or(layer.len());
+                let rest: Vec<u8> = layer[at..].iter().flat_map(|b| if *b == 1 { self.other.clone() } else { vec![*b] }).skip(self.other.len()).collect();
+                [&layer[..at], &refers, &rest].concat()
+            };
+            out.extend(layer);
+        }
+        out.extend(renamed(&self.after, &self.name, &name(count)));
+        out
+    }
+}
+
+/// More layers have to take more time in the same measure, and not many times as much.
+fn layer(search: &mut Search<'_>, all: &[(String, Vec<u8>)], rng: &mut Rng, end: Instant) -> Result<(), String> {
+    let (name, bytes) = rng.pick(all).clone();
+    let Some(layers) = Layers::of(&bytes, rng) else { return Ok(()) };
+    let (mut failed, _, mut last) = search.tried(&name, &layers.deep(5))?;
+    for count in [9, 13, 17, 21, 25] {
+        let input = layers.deep(count);
+        if failed || input.len() > LONGEST || Instant::now() > end {
+            break;
+        }
+        let took;
+        (failed, _, took) = search.tried(&name, &input)?;
+        if took < last * 3 {
+            break;
+        }
+        last = took;
+    }
+    Ok(())
+}
+
 pub fn search(plan: &Plan) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(plan.seconds);
     for folder in ["failed", "corpus"] {
@@ -369,11 +464,12 @@ pub fn search(plan: &Plan) -> Result<(), String> {
         known.extend(words(root, &plan.word_endings));
     }
     let mut search =
-        Search { plan, server: None, last: PathBuf::new(), count: 0, hangs: 0, seen: HashSet::new(), ways: BTreeMap::new() };
+        Search { plan, server: None, last: PathBuf::new(), count: 0, hangs: 0, slowest: Duration::ZERO, seen: HashSet::new(), ways: BTreeMap::new() };
     let first = all.len();
     for (name, bytes) in all.clone() {
         search.tried(&name, &bytes)?;
     }
+    let mut dearest = 0.0;
     let mut told = Instant::now();
     let mut number = 0u64;
     while Instant::now() < end && search.ways.len() < MOST {
@@ -381,6 +477,8 @@ pub fn search(plan: &Plan) -> Result<(), String> {
         let mut rng = Rng::of(plan.seed ^ 0x7365_6172_6368, number);
         if rng.below(12) == 0 {
             stretch(&mut search, &all, &known, &mut rng, end)?;
+        } else if rng.below(12) == 0 {
+            layer(&mut search, &all, &mut rng, end)?;
         } else {
             let (name, bytes) = if rng.below(4) == 0 && !maps.is_empty() {
                 // The changes to numbers, which know the fields that the generator named.
@@ -392,8 +490,12 @@ pub fn search(plan: &Plan) -> Result<(), String> {
                 let (name, bytes) = rng.pick(if recent { &all[all.len() - 20..] } else { &all });
                 (name.clone(), change(bytes, &all, &known, &mut rng))
             };
-            let (failed, new, _) = search.tried(&name, &bytes)?;
-            if new && !failed && bytes.len() < TO_START_FROM && all.len() < first + MUCH {
+            let (failed, new, took) = search.tried(&name, &bytes)?;
+            // One that takes much longer for its size is worth going on with, though it reaches nothing new.
+            let cost = took.as_secs_f64() / (bytes.len() + 200) as f64;
+            let costly = took > Duration::from_millis(3) && cost > 2.0 * dearest;
+            dearest = if costly { cost } else { dearest };
+            if (new || costly) && !failed && bytes.len() < TO_START_FROM && all.len() < first + MUCH {
                 all.push((name, bytes));
             }
         }
@@ -412,6 +514,15 @@ pub fn search(plan: &Plan) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_refer_to_the_one_before_more_than_once() {
+        let text = b"import x\nclass B(A): pass\nuse(B)\n";
+        let of = |n: u64| Layers::of(text, &mut Rng::of(3, n));
+        let found = (0..5000).filter_map(of).find(|l| l.lines == b"class B(A): pass\n" && l.name == b"B" && l.other == b"A" && l.between == b", " && l.times == 2);
+        let out = String::from_utf8(found.expect("a combination of two words comes up").deep(2)).unwrap();
+        assert_eq!(out, "import x\nclass B(A): pass\nclass B1(B, B): pass\nclass B2(B1, B1): pass\nuse(B2)\n");
+    }
 
     #[test]
     fn words_of_the_project_are_the_short_texts_in_quotes() {
