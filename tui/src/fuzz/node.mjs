@@ -232,9 +232,12 @@ async function main() {
   };
   // What is loaded before this is not counted.
   const coverage = rest[0] === "--search" ? await startCoverage() : null;
+  // Before the harness, which may go to another folder and remove it.
+  const searches = rest[0] === "--search";
+  const clock = searches ? await startClock(limit, true) : await startClock(Math.max(limit * 0.8, limit - 400), false);
   const fuzz = await load(harness);
   // What a reader says about an input is for the one who writes the harness, and not for a search.
-  const tells = rest[0] !== "--search";
+  const tells = !searches;
   const once = async (data, path) => {
     try {
       const given = fuzz(data, path);
@@ -254,11 +257,10 @@ async function main() {
     return null;
   };
 
-  if (rest[0] === "--search") {
-    await search(once, coverage, rest.slice(1), limit);
+  if (searches) {
+    await search(once, coverage, clock, rest.slice(1), limit);
     process.exit(0);
   }
-  const clock = await startClock(Math.max(limit * 0.8, limit - 400), false);
   for (const path of rest) {
     const data = readFileSync(path);
     say(`Running: ${path}`);
@@ -325,7 +327,7 @@ async function startCoverage() {
   return () => post("Profiler.takePreciseCoverage").result;
 }
 
-async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
+async function search(once, coverage, clock, [corpus, failed, seconds, seed], limit) {
   const until = Date.now() + Number(seconds) * 1000;
   const below = random(Number(seed));
   const pick = (list) => list[below(list.length)];
@@ -349,7 +351,6 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
     writeFileSync(`${folder}/.new`, bytes);
     renameSync(`${folder}/.new`, `${folder}/${name}`);
   };
-  const clock = await startClock(limit, true);
   const ways = new Map();
   let took = 0;
   // It is still there when the clock, or a lack of memory, ends this process.

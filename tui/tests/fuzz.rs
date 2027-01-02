@@ -364,7 +364,8 @@ fn a_reader_gets_the_name_of_its_file() {
     let target = |name: &str| at(".chennai/fuzz/read").join(name);
     write(
         target("harness/harness.mjs"),
-        "import { read } from \"../../src/lib/read.js\";\nexport function fuzz(data, path) {\n  console.log(`record ${read(data.toString(), path)}`);\n  console.log(\"ok\");\n}\n",
+        "import { mkdtempSync, rmdirSync } from \"node:fs\";\nimport { read } from \"../../src/lib/read.js\";\n\
+         // A harness may leave its folder.\nconst away = mkdtempSync(\"/tmp/away-\");\nprocess.chdir(away);\nrmdirSync(away);\nexport function fuzz(data, path) {\n  console.log(`record ${read(data.toString(), path)}`);\n  console.log(\"ok\");\n}\n",
     );
     write(target("seeds/one~meson.build"), "a 1");
     write(target("seeds/one~meson.build.records"), "a 1\n");
