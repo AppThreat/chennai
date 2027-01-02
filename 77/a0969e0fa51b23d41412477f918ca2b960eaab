@@ -1,0 +1,137 @@
+tui/tests-data/fuzz/php/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+tui/src/fuzz/drivers/python.py
+  s_82116b7ae85d2f::t_b75db101137ee0 1-164,166-321
+  s_82116b7ae85d2f::t_b5dbc678c3acae 165
+tui/src/fuzz/run.rs
+  s_82116b7ae85d2f::t_61c3c57454dcf2 8
+  s_82116b7ae85d2f::t_edf5070addf7b5 129,204,244-246,249-251,259-260,271,293,339-343,463-466,469,489-492,529,1073-1074,1093-1100,1111-1119,1205
+tui/tests-data/fuzz/python/planted/pyproject.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-3
+tui/tests-data/fuzz/php/planted/composer.json
+  s_82116b7ae85d2f::t_f413b32dd611ea 1
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_b5dbc678c3acae 172
+  s_82116b7ae85d2f::t_edf5070addf7b5 200-204,208-212
+tui/tests-data/fuzz/php/sound/.chennai/fuzz/files/harness/harness.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-11
+tui/tests-data/fuzz/ruby/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+tui/src/fuzz/deps.rs
+  s_82116b7ae85d2f::t_0a267610ae4123 259-432,437-466
+  s_82116b7ae85d2f::t_942fb59376e034 467
+fuzz-runner/src/run/canary.rs
+  s_82116b7ae85d2f::t_06ea8e26f38762 1-52
+tui/src/fuzz/prepare.rs
+  s_82116b7ae85d2f::t_0a267610ae4123 99,159,202,209,215
+  s_82116b7ae85d2f::t_61c3c57454dcf2 3
+tui/tests-data/fuzz/python/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+tui/src/fuzz/drivers/php.php
+  s_82116b7ae85d2f::t_a7a9c7ede342ca 1-32,34-36,39-296,299-348,351-428
+  s_82116b7ae85d2f::t_befb595df110d5 33,37-38,297-298,349-350
+fuzz-runner/src/run/search.rs
+  s_82116b7ae85d2f::t_06ea8e26f38762 1-437
+tui/tests-data/fuzz/python/planted/.chennai/fuzz/files/harness/harness.py
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-8
+tui/tests-data/fuzz/ruby/planted/.chennai/fuzz/files/generator/main.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-20
+tui/src/fuzz/spec.rs
+  s_82116b7ae85d2f::t_edf5070addf7b5 20-22,29-39,46-48,54,64-66,70-81
+  s_82116b7ae85d2f::t_af38e015dc1877 82-83
+tui/tests-data/fuzz/python/planted/.chennai/fuzz/files/generator/main.py
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-29
+tui/tests-data/fuzz/php/planted/.chennai/fuzz/files/harness/harness.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-11
+tui/tests/fuzz.rs
+  s_82116b7ae85d2f::t_980ff6ad211293 76
+  s_82116b7ae85d2f::t_f413b32dd611ea 62,81,83,98,104,110,116,127-160
+  s_82116b7ae85d2f::t_e134ce82a174dc 161
+tui/src/fuzz/targets.rs
+  s_82116b7ae85d2f::t_edf5070addf7b5 3-4,9,102,110-113,220-225,228,360-376,389,412
+tui/src/fuzz/languages/python.rs
+  s_82116b7ae85d2f::t_fdfa93984b29dd 1-183
+tui/tests-data/fuzz/php/sound/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+tui/tests-data/fuzz/php/planted/.chennai/fuzz/files/generator/main.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-22
+tui/src/fuzz/container.rs
+  s_82116b7ae85d2f::t_edf5070addf7b5 22
+tui/tests-data/fuzz/php/planted/src/Reader.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 27,37-41
+  s_82116b7ae85d2f::t_1d828e19c3d447 1-26,28-36,42-43
+fuzz-runner/src/failure.rs
+  s_82116b7ae85d2f::t_b5dbc678c3acae 82-83,180-194,351-368,469,471-477,527-528,530,537,549,551,553,729-764,784,788
+tui/tests-data/fuzz/php/sound/src/Reader.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-53
+fuzz-runner/src/main.rs
+  s_82116b7ae85d2f::t_06ea8e26f38762 12-14
+tui/tests-data/fuzz/python/sound/pkgdb/reader.py
+  s_82116b7ae85d2f::t_1d828e19c3d447 1-36
+tui/tests-data/fuzz/python/sound/.chennai/fuzz/files/generator/main.py
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-29
+tui/tests-data/fuzz/php/sound/composer.json
+  s_82116b7ae85d2f::t_f413b32dd611ea 1
+tui/tests-data/fuzz/python/sound/.chennai/fuzz/files/harness/harness.py
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-8
+tui/tests-data/fuzz/ruby/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+fuzz-runner/src/run.rs
+  s_82116b7ae85d2f::t_06ea8e26f38762 3-5,29-30,73-75,152-153,176,181,197-198,277,376,385-395
+  s_82116b7ae85d2f::t_b5dbc678c3acae 405
+tui/src/fuzz/drivers/ruby.rb
+  s_82116b7ae85d2f::t_befb595df110d5 1-250
+tui/tests-data/fuzz/ruby/planted/.chennai/fuzz/files/harness/harness.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-7
+tui/tests-data/fuzz/ruby/planted/lib/pkgdb.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-9,12-33
+  s_82116b7ae85d2f::t_d9c575ec2a22ad 10-11
+tui/src/fuzz/templates.rs
+  s_82116b7ae85d2f::t_b75db101137ee0 57
+  s_82116b7ae85d2f::t_edf5070addf7b5 9,92,161,403-426,640-652,724-726,735,742-743,750-753
+  s_82116b7ae85d2f::t_0a267610ae4123 539-540
+tui/tests-data/fuzz/ruby/sound/.chennai/fuzz/files/generator/main.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-20
+tui/tests-data/fuzz/ruby/sound/.chennai/fuzz/files/harness/harness.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-7
+tui/tests-data/fuzz/php/sound/.chennai/fuzz/files/generator/main.php
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-22
+tui/src/fuzz/languages/mod.rs
+  s_82116b7ae85d2f::t_fdfa93984b29dd 1-49,55-264
+  s_82116b7ae85d2f::t_0a267610ae4123 50-54
+tui/src/fuzz/languages/php.rs
+  s_82116b7ae85d2f::t_fdfa93984b29dd 1-153
+tui/tests-data/fuzz/python/planted/.chennai/fuzz/files/target.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-31
+tui/tests-data/fuzz/ruby/sound/lib/pkgdb.rb
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-39
+tui/tests-data/fuzz/python/sound/pyproject.toml
+  s_82116b7ae85d2f::t_f413b32dd611ea 1-3
+tui/tests-data/fuzz/python/planted/pkgdb/reader.py
+  s_82116b7ae85d2f::t_1d828e19c3d447 1-36
+tui/src/fuzz/languages/ruby.rs
+  s_82116b7ae85d2f::t_fdfa93984b29dd 1-18,20-152
+  s_82116b7ae85d2f::t_43133bf73f8fb7 19
+tui/src/fuzz/mod.rs
+  s_82116b7ae85d2f::t_edf5070addf7b5 21
+tui/tests-data/fuzz/ruby/planted/Gemfile.lock
+  s_82116b7ae85d2f::t_9aefee94552180 1-4
+tui/tests-data/fuzz/ruby/sound/Gemfile.lock
+  s_82116b7ae85d2f::t_811262a6b077a2 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "77a0969e0fa51b23d41412477f918ca2b960eaab",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
