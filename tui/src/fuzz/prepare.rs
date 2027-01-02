@@ -281,6 +281,11 @@ fn copied(project: &Path, source: &str, files: &Files) -> Option<(String, usize)
     })
 }
 
+/// For a model that did not get to its answer.
+const SHORTER: &str = "An earlier try ended while it was still thinking, with nothing written. Do not work out the whole format first. Read the function once, and call \
+`fuzz_prepare` soon with a small harness, a generator for one or two valid files and the three or four cases that matter most. Let the code of the generator \
+compute sizes, offsets and checksums, and do not work out any bytes by hand.";
+
 /// Text of the project, which cannot end its own quotation.
 pub(super) fn quoted(text: &str) -> String {
     let tag = fence::PROJECT_TEXT;
@@ -548,20 +553,20 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
         (ToolExecResult { call_id: call_id.into(), content, is_error }, !is_error)
     };
     let limits = Limits { max_turns: role.max_turns.unwrap_or(30), max_tokens: Some(ctx.token_budget) };
-    let result = run_subagent_with(
-        ctx,
-        "fuzz-writer",
-        &objective(project, asked),
-        limits,
-        Some(Isolated {
-            system: &format!("{}\n\n{}", role.body, mentor::brief(source)),
-            tools: definitions.clone(),
-            effort: role.effort.clone(),
-            answer_tools: &[ANSWER],
-            dispatch: &mut dispatch,
-            heard: Some(&heard),
-        }),
-    );
+    let asks = objective(project, asked);
+    let system = format!("{}\n\n{}", role.body, mentor::brief(source));
+    let mut go = |objective: &str, effort: Option<String>| {
+        let isolated = Isolated { system: &system, tools: definitions.clone(), effort, answer_tools: &[ANSWER], dispatch: &mut dispatch, heard: Some(&heard) };
+        run_subagent_with(ctx, "fuzz-writer", objective, limits, Some(isolated))
+    };
+    let mut result = go(&asks, role.effort.clone());
+    let left = ctx.token_budget.saturating_sub(result.used);
+    // A model that thinks until its answer is full has written nothing down, and a second try that
+    // thinks less is worth more than an error.
+    if result.status == StageStatus::Truncated && result.error.is_none() && left > ctx.token_budget / 4 && !ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        tell("the model thought until its answer was full, so it is asked once more, with less effort");
+        result = go(&format!("{asks}\n\n{SHORTER}"), Some("low".into()));
+    }
     outcome.ok_or_else(|| {
         let why = result.error.unwrap_or_else(|| match result.status {
             StageStatus::Truncated => format!(
@@ -665,6 +670,30 @@ mod tests {
         assert_eq!(reading(1), (None, false));
         assert!(reading(ENOUGH).0.unwrap().contains(ANSWER) && !reading(ENOUGH).1);
         assert!(reading(MOST_READS).1);
+    }
+
+    #[test]
+    fn a_model_that_only_thought_is_asked_once_more_in_short() {
+        use crate::agent::review::tests::{Reply, ctx};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "def parse(data):\n    return data\n").unwrap();
+        let files = [("harness/harness.py", "def fuzz(data, path):\n    print('ok')\n"), ("seeds/a", "a"), ("cases/odd", "b")];
+        let good = call("python", &files, "");
+        let asked = |works: bool| {
+            let good = good.clone();
+            let script = move |seen: &crate::agent::review::tests::Seen| {
+                let again = seen.messages.iter().any(|m| format!("{m:?}").contains("An earlier try ended"));
+                if works && again { Reply::Call(ANSWER, good.clone()) } else { Reply::Stop("max_tokens") }
+            };
+            let (ctx, seen) = ctx(Some(dir.path()), Box::new(script));
+            let result = by_model(&ctx, dir.path(), &Asked { name: "parse", replace: true, ..Default::default() }, &mut |_| {});
+            let again = seen.lock().unwrap().iter().filter(|s| s.messages.len() == 1).count();
+            (result.map(|p| p.name), again)
+        };
+        assert_eq!(asked(true), (Ok("parse".into()), 2));
+        let (none, tries) = asked(false);
+        assert!(none.unwrap_err().contains("came to an end first"));
+        assert_eq!(tries, 2, "asked twice, and not for ever");
     }
 
     #[test]
