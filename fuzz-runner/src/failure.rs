@@ -422,6 +422,12 @@ fn general(summary: &str) -> String {
     out
 }
 
+/// The words of a check of a harness, without the paths of this one input.
+fn without_paths(summary: &str) -> String {
+    let word = |word: &str| if word.contains(['/', '\\']) { "a path".to_string() } else { word.to_string() };
+    summary.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
+
 impl Failure {
     /// The frames in code of the project, which `is_project` tells by the file.
     pub fn own<'a>(&'a self, is_project: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'a Frame> {
@@ -464,7 +470,10 @@ impl Failure {
                 break;
             }
         }
-        let class = general(&self.summary);
+        let class = match self.kind {
+            Kind::Check => general(&without_paths(&self.summary)),
+            _ => general(&self.summary),
+        };
         let class = class.split(": \"").next().unwrap_or(&class);
         format!("{}|{}|{}", self.kind.name(), if named.is_empty() || self.frames.is_empty() { class } else { short(class) }, named.join("|"))
     }
@@ -532,6 +541,15 @@ mod tests {
     use super::*;
 
     const EXIT: Ended = Ended { exit: Some(2), signal: None };
+
+    #[test]
+    fn a_check_with_another_path_is_the_same_failure() {
+        let check = |summary: &str| Failure { kind: Kind::Check, summary: summary.into(), frames: Vec::new() }.signature(|_| true);
+        let leaves = check("the path ../../x.js escapes the package with .. (/tmp/inputs/i-0)");
+        assert_eq!(leaves, check("the path ../../../mark/b2.js escapes the package with .. (/tmp/inputs/i-7)"));
+        assert_ne!(leaves, check("the path /a.txt is absolute, not inside the package (/tmp/inputs/i-0)"));
+        assert_ne!(check("Object.prototype gained a from /tmp/i"), check("Object.prototype.toString was overwritten from /tmp/i"));
+    }
 
     #[test]
     fn a_file_that_a_go_fuzz_test_cannot_read_is_no_failure() {

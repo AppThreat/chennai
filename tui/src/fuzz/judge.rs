@@ -121,7 +121,11 @@ impl Candidate {
 
 fn lost_summary(lost: &[String]) -> String {
     let first = lost.first().map_or("", String::as_str);
-    format!("the reader reports success and leaves out {} records, such as {}", lost.len(), visible(first).chars().take(80).collect::<String>())
+    let first = visible(first).chars().take(80).collect::<String>();
+    match lost.len() {
+        1 => format!("the reader reports success and leaves out the record {first}"),
+        n => format!("the reader reports success and leaves out {n} records, such as {first}"),
+    }
 }
 
 fn id(target: &str, signature: &str) -> String {
