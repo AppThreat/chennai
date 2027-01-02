@@ -5,7 +5,7 @@ use super::judge::{self, Candidate};
 use super::runner::{self, Plan, Ran, Said};
 use super::spec::{Language, Spec};
 use super::store::{self, Ask, Target};
-use super::{Case, Limits, MEMORY_KB, MEMORY_RATIO, Native, Run, SCHEMA, State, Verdict, deps, existing, templates};
+use super::{Case, Limits, MEMORY_KB, MEMORY_RATIO, Native, Run, SCHEMA, State, Verdict, deps, existing, languages, templates};
 use crate::agent::container::{Runtime, random_hex, valid_image};
 use crate::agent::patch::copy_project;
 use crate::shared::places;
@@ -126,13 +126,7 @@ fn image_for(runtime: &Runtime, spec: &Spec, named: Option<&str>) -> Result<Stri
         // The last one in the order of names has the newest version as a rule.
         there.iter().rfind(named).cloned()
     };
-    let example = match spec.language {
-        Language::Go => "golang:1.27",
-        Language::Rust => "rust:1",
-        Language::C => "gcc:15",
-        Language::Javascript => "node:26",
-        Language::Program => "debian:stable",
-    };
+    let example = spec.language.example_image();
     spec.language.images().iter().find_map(of).ok_or_else(|| {
         format!("no image that can build {} is there. Name one, and chennai pulls it: --image {example}", spec.language.name())
     })
@@ -207,6 +201,7 @@ pub fn build(
     all.update(format!("{image}\0{}\0", target.digest));
     // What chennai itself puts beside the harness is a part of the build.
     all.update(format!("{}\0{}\0", env!("CARGO_PKG_VERSION"), templates::NODE));
+    all.update(languages::driver(spec.language).map_or("", |d| d.text));
     all.update(options.script.as_deref().unwrap_or_default());
     for name in &sources {
         all.update(format!("{name}\0"));
@@ -246,8 +241,14 @@ pub fn build(
                 let all = options.script.is_some() || !spec.build.command.is_empty();
                 deps::node(project, &spec.directory, &source, all)?
             }
+            Language::Python => deps::python(project, &spec.directory, &packages)?,
+            Language::Php => deps::php(project, &spec.directory, &source)?,
+            Language::Ruby => deps::ruby(project, &spec.directory, &packages)?,
             _ => deps::Copied::default(),
         };
+        if let Some(driver) = languages::driver(spec.language) {
+            write(&work.join(driver.file), driver.text)?;
+        }
         let has_main = |file: &str| {
             let text = text_at(&source.join(file));
             text.lines().any(|l| {
@@ -255,7 +256,8 @@ pub fn build(
                 !l.starts_with("//") && !l.ends_with(';') && (l.contains(" main(") || l.contains(" main (") || l.starts_with("main("))
             })
         };
-        if spec.language == Language::Javascript && !copied.missing.is_empty() {
+        let installed = spec.language == Language::Javascript || languages::driver(spec.language).is_some();
+        if installed && !copied.missing.is_empty() {
             let some: Vec<&str> = copied.missing.iter().take(5).map(String::as_str).collect();
             notes.push(format!("{} packages were left out of the container: {}", copied.missing.len(), some.join(", ")));
         }
@@ -266,7 +268,7 @@ pub fn build(
         store::make(&out)?;
         // A compiler needs more than the program that it makes.
         let for_build = Limits { memory_mb: limits.memory_mb.max(BUILD_MEMORY_MB), ..limits };
-        let c = Container { runtime: &runtime, image: &image, work: &work, out: &out, helper: &helper, limits: for_build, env: Vec::new() };
+        let c = Container { runtime: &runtime, image: &image, work: &work, out: &out, helper: &helper, limits: for_build, env: build_environment(&spec, &work) };
         let script = Purpose::Build { script: "/work/build.sh".into() };
         let (ended, output) = c.run(&script, Duration::from_secs(limits.build_seconds), cancel, |_| {})?;
         remove(&out)?;
@@ -288,7 +290,7 @@ pub fn build(
                     let fetch = match spec.language {
                         Language::Go => "go mod download",
                         Language::Javascript => "npm install",
-                        _ => "cargo fetch",
+                        other => languages::driver(other).map_or("cargo fetch", |d| d.fetch),
                     };
                     let some: Vec<&str> = copied.missing.iter().take(5).map(String::as_str).collect();
                     why.push_str(&format!(
@@ -332,6 +334,11 @@ pub fn build(
         cases,
         start_ms: AtomicU64::new(0),
     })
+}
+
+/// What a build gets, which loads the harness once where it has a driver.
+fn build_environment(spec: &Spec, work: &Path) -> Vec<(String, String)> {
+    if languages::driver(spec.language).is_some() { templates::environment(spec, work) } else { Vec::new() }
 }
 
 fn last_lines(text: &str, count: usize) -> String {
@@ -453,10 +460,13 @@ impl Bench {
 
     /// A plan with everything that does not differ from one step to the next.
     pub fn plan(&self, mode: &str) -> Plan {
+        self.plan_of(mode, &templates::command(&self.target.spec, self.limits.memory_mb))
+    }
+
+    fn plan_of(&self, mode: &str, command: &[String]) -> Plan {
         let spec = &self.target.spec;
         let mut plan = Plan::new(mode);
-        let command = templates::command(spec, self.limits.memory_mb);
-        plan.all("arg", &command).all("other", &spec.compare.command);
+        plan.all("arg", command).all("other", &spec.compare.command);
         plan.set("out", "/out").set("input_ms", self.limits.input_ms).set("memory_kb", MEMORY_KB).set("memory_ratio", MEMORY_RATIO);
         plan.set("most_kb", self.limits.memory_mb * 1024 * 3 / 4);
         plan.set("inputs", "/tmp/inputs").all("not_own", templates::not_own(spec));
@@ -475,6 +485,10 @@ impl Bench {
         if spec.language == Language::C {
             // The sanitizer prints the stack of a program that aborts.
             plan.set("ask", 6);
+        }
+        if spec.language == Language::Php {
+            // It has a clock of its own and knows no signal, so nothing is sent while it says where it is.
+            plan.set("ask", 0);
         }
         if !spec.run.ending.is_empty() {
             plan.set("ending", &spec.run.ending);
@@ -512,7 +526,7 @@ impl Bench {
             out,
             helper: &self.helper,
             limits: self.limits,
-            env: templates::environment(),
+            env: templates::environment(&self.target.spec, &self.work),
         }
     }
 
@@ -1056,7 +1070,8 @@ fn mutate(
 
 /// Whether there is a fuzzer that sees which code an input reaches.
 fn has_native(bench: &Bench) -> bool {
-    bench.target.spec.language == Language::Javascript || bench.work.join("bin/native").is_file()
+    let language = bench.target.spec.language;
+    language == Language::Javascript || languages::driver(language).is_some() || bench.work.join("bin/native").is_file()
 }
 
 /// The fuzzer that the image or the project has, which chooses inputs by the code that they reach.
@@ -1075,7 +1090,14 @@ fn native(
     let (go, node) = (spec.language == Language::Go, spec.language == Language::Javascript);
     let left = run.budget.saturating_sub(run.seconds).max(1);
     run.state = State::Running;
-    let name = if go { "go test -fuzz" } else if node { "the coverage of Node" } else { "libFuzzer" };
+    let searched = languages::search_command(spec, bench.limits.memory_mb);
+    let title = languages::driver(spec.language).map(|d| format!("the coverage of {}", d.title));
+    let name = match &title {
+        Some(title) => title.as_str(),
+        None if go => "go test -fuzz",
+        None if node => "the coverage of Node",
+        None => "libFuzzer",
+    };
     store::write_run(&bench.project, run)?;
     tell(run, &format!("{name} looks for inputs that reach new code"));
     let out = bench.out("native")?;
@@ -1086,7 +1108,15 @@ fn native(
         write(&out.join("corpus").join(name), bytes)?;
     }
     std::fs::create_dir_all(out.join("failed")).map_err(|e| e.to_string())?;
-    let script = if go {
+    let script = if let Some(command) = &searched {
+        // The helper changes the inputs, and the driver says which code each of them reached.
+        let mut plan = bench.plan_of("search", command);
+        bench.bases(&mut plan);
+        plan.set("seconds", left).set("seed", run.seed).set("words", format!("/work/src/{}", spec.directory));
+        plan.all("word_ending", languages::driver(spec.language).map_or(&[][..], |d| d.endings));
+        write(&out.join("plan"), plan.text())?;
+        format!("exec {} /out/plan 2>&1\n", container::HELPER)
+    } else if go {
         let test = &spec.existing;
         format!(
             "mkdir -p /tmp/inputs /tmp/cache\ncp /out/corpus/* /tmp/inputs/ 2> /dev/null || true\ncd '/work/src/{}'\n\
@@ -1172,7 +1202,7 @@ fn native(
         if let Some(bytes) = bytes {
             // What it is comes out when it is judged.
             let unknown = Ran { kept: String::new(), ..Ran::default() };
-            candidates.push(Candidate::new(folder, &bytes, &format!("{} of {}", "an input", run.native.as_ref().map_or("", |n| &n.name)), &unknown, "")?.named(&if node { seen_name(&name) } else { String::new() }));
+            candidates.push(Candidate::new(folder, &bytes, &format!("{} of {}", "an input", run.native.as_ref().map_or("", |n| &n.name)), &unknown, "")?.named(&if node || searched.is_some() { seen_name(&name) } else { String::new() }));
         }
     }
     Ok(())

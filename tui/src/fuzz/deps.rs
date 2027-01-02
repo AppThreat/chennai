@@ -256,9 +256,214 @@ fn link(place: &Path, found: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Packages that are installed as files: Python, PHP and Ruby
+// ---------------------------------------------------------------------------
+
+/// Copy `from` to `to` without links, and without what only speeds up a start. Returns its size.
+fn copy_tree(from: &Path, to: &Path, most: u64) -> Result<Option<u64>, String> {
+    let (mut files, mut sum, mut open) = (Vec::new(), 0, vec![from.to_path_buf()]);
+    while let Some(folder) = open.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(metadata) = entry.metadata() else { continue };
+            if metadata.is_dir() && entry.file_name() != "__pycache__" && entry.file_name() != ".git" {
+                open.push(entry.path());
+            } else if metadata.is_file() {
+                sum += metadata.len();
+                files.push(entry.path());
+            }
+        }
+        if sum > most {
+            return Ok(None);
+        }
+    }
+    for file in files {
+        let path = to.join(file.strip_prefix(from).unwrap_or(&file));
+        std::fs::create_dir_all(path.parent().unwrap_or(to)).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::copy(&file, &path).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(Some(sum))
+}
+
+fn folders(below: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(below).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    out.sort();
+    out
+}
+
+/// The folder and those above it, up to the project.
+fn upwards(project: &Path, directory: &str) -> Vec<PathBuf> {
+    let own = project.join(directory);
+    own.ancestors().take_while(|a| a.starts_with(project)).map(Path::to_path_buf).collect()
+}
+
+/// The name of a package of Python in the one form that stands for all.
+fn normal(name: &str) -> String {
+    name.trim().to_lowercase().replace(['_', '.'], "-")
+}
+
+/// The names that the project asks for, of a requirements file or of `pyproject.toml`.
+fn python_wants(folder: &Path) -> Vec<String> {
+    let read = |name: &str| super::store::read_back(&folder.join(name), 4 << 20).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let bare = |line: &str| {
+        let name: String = line.trim().chars().take_while(|c| c.is_alphanumeric() || "-_.".contains(*c)).collect();
+        // Needed only on another system, or only for an extra.
+        (!name.is_empty() && !line.contains("sys_platform") && !line.contains("extra ==")).then(|| normal(&name))
+    };
+    let mut out: Vec<String> = read("requirements.txt").lines().filter(|l| !l.trim_start().starts_with(['#', '-'])).filter_map(bare).collect();
+    if let Ok(table) = read("pyproject.toml").parse::<toml::Table>() {
+        let listed = table.get("project").and_then(|p| p.get("dependencies")).and_then(|d| d.as_array());
+        out.extend(listed.into_iter().flatten().filter_map(|d| d.as_str()).filter_map(bare));
+        let poetry = table.get("tool").and_then(|t| t.get("poetry")).and_then(|p| p.get("dependencies")).and_then(|d| d.as_table());
+        out.extend(poetry.into_iter().flat_map(|t| t.keys()).filter(|k| *k != "python").map(|k| normal(k)));
+    }
+    out
+}
+
+/// Copy the packages of the virtual environment of the project to `packages/site`.
+pub fn python(project: &Path, directory: &str, packages: &Path) -> Result<Copied, String> {
+    let mut out = Copied::default();
+    let named = var_os("VIRTUAL_ENV").map(PathBuf::from);
+    let above = upwards(project, directory);
+    let environments = above.iter().flat_map(|a| [".venv", "venv", "env"].map(|n| a.join(n))).chain(named);
+    let site = environments
+        .flat_map(|e| folders(&e.join("lib")).into_iter().map(|l| l.join("site-packages")).chain([e.join("Lib/site-packages")]).collect::<Vec<_>>())
+        .find(|s| s.is_dir());
+    let (mut there, mut total) = (BTreeSet::new(), 0);
+    if let Some(site) = site {
+        for entry in std::fs::read_dir(&site).map_err(|e| format!("{}: {e}", site.display()))?.flatten() {
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if let Some(known) = name.strip_suffix(".dist-info") {
+                there.insert(normal(known.rsplit_once('-').map_or(known, |(n, _)| n)));
+            }
+            if matches!(name.as_str(), "pip" | "__pycache__" | "wheel") || name.ends_with(".pth") {
+                continue;
+            }
+            let to = packages.join("site").join(&name);
+            if path.is_dir() {
+                match copy_tree(&path, &to, MOST_PACKAGE.min(MOST_NODE - total))? {
+                    Some(size) => total += size,
+                    None => out.missing.push(format!("{name} (too large)")),
+                }
+                let other = |p: &Path| p.extension().is_some_and(|e| e == "so" || e == "pyd" || e == "dylib");
+                let here = package_files(&path).into_iter().any(|(p, _)| other(&p) && !p.to_string_lossy().contains("linux"));
+                if here && !cfg!(target_os = "linux") {
+                    out.missing.push(format!("{name} (it has a part for another system)"));
+                }
+                out.packages += usize::from(name.ends_with(".dist-info"));
+            } else if path.is_file() && name.ends_with(".py") {
+                std::fs::create_dir_all(packages.join("site")).map_err(|e| e.to_string())?;
+                std::fs::copy(&path, &to).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+    }
+    let wanted = above.iter().map(|a| python_wants(a)).find(|w| !w.is_empty()).unwrap_or_default();
+    out.missing.extend(wanted.into_iter().filter(|w| !there.contains(w)));
+    out.missing.sort();
+    out.missing.dedup();
+    Ok(out)
+}
+
+/// Copy the `vendor` folder that Composer made to the copy of the project at `to`.
+pub fn php(project: &Path, directory: &str, to: &Path) -> Result<Copied, String> {
+    let mut out = Copied::default();
+    let (from, to) = (project.join(directory).join("vendor"), to.join(directory).join("vendor"));
+    let manifest = super::store::read_back(&project.join(directory).join("composer.json"), 4 << 20).unwrap_or_default();
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap_or_default();
+    let wanted = manifest["require"].as_object().map(|o| o.keys().filter(|k| k.contains('/')).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    if from.is_dir() {
+        // Composer loads files by lists that name them all, so it is copied whole or not at all.
+        match copy_tree(&from, &to, MOST_NODE)? {
+            Some(_) => out.packages = folders(&from).iter().filter(|f| !f.ends_with("bin") && !f.ends_with("composer")).map(|f| folders(f).len()).sum(),
+            None => out.missing.push("vendor (too large)".into()),
+        }
+    }
+    out.missing.extend(wanted.into_iter().filter(|w| !from.join(w).is_dir()));
+    Ok(out)
+}
+
+/// The folders on this computer that hold gems.
+fn gem_folders(above: &[PathBuf]) -> Vec<PathBuf> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let mut all: Vec<PathBuf> = var_os("GEM_HOME").map(PathBuf::from).into_iter().collect();
+    let mut versions: Vec<PathBuf> = above.iter().map(|a| a.join("vendor/bundle/ruby")).collect();
+    versions.extend([".gem/ruby", ".local/share/gem/ruby", ".bundle/ruby", ".rvm/gems"].map(|p| home.join(p)));
+    versions.extend(["/opt/homebrew/lib/ruby/gems", "/usr/local/lib/ruby/gems", "/var/lib/gems"].map(PathBuf::from));
+    for tool in [".rbenv/versions", ".rubies", ".asdf/installs/ruby", ".local/share/mise/installs/ruby"] {
+        versions.extend(folders(&home.join(tool)).into_iter().map(|v| v.join("lib/ruby/gems")));
+    }
+    all.extend(versions.iter().flat_map(|v| folders(v)));
+    all.into_iter().map(|f| f.join("gems")).filter(|f| f.is_dir()).collect()
+}
+
+/// Copy the gems that `Gemfile.lock` names to `packages/gems`.
+pub fn ruby(project: &Path, directory: &str, packages: &Path) -> Result<Copied, String> {
+    let above = upwards(project, directory);
+    let lock = above.iter().find_map(|a| super::store::read_back(&a.join("Gemfile.lock"), 4 << 20).ok()).unwrap_or_default();
+    ruby_from(&gem_folders(&above), &String::from_utf8_lossy(&lock), packages)
+}
+
+fn ruby_from(places: &[PathBuf], lock: &str, packages: &Path) -> Result<Copied, String> {
+    let (mut out, mut total) = (Copied::default(), 0);
+    for line in lock.lines() {
+        // `    name (1.2.3)`. What it needs itself is deeper.
+        let Some(spec) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };
+        let Some((name, version)) = spec.trim_end().strip_suffix(')').and_then(|s| s.split_once(" (")) else { continue };
+        let whole = format!("{name}-{version}");
+        if !plain(&whole) || whole.contains('/') || version.contains("darwin") || out.missing.contains(&whole) {
+            continue;
+        }
+        match places.iter().map(|p| p.join(&whole)).find(|p| p.is_dir()) {
+            Some(from) => {
+                match copy_tree(&from, &packages.join("gems").join(&whole), MOST_PACKAGE.min(MOST_NODE - total))? {
+                    Some(size) => total += size,
+                    None => out.missing.push(format!("{whole} (too large)")),
+                }
+                out.packages += 1;
+                if from.join("ext").is_dir() {
+                    out.missing.push(format!("{whole} (it has a part that is built for each system)"));
+                }
+            }
+            None => out.missing.push(whole),
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn put(path: PathBuf, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn installed_packages_of_python_php_and_ruby() {
+        let (dir, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let at = |path: &str| dir.path().join(path);
+        put(at("app/pyproject.toml"), "[project]\ndependencies = [\"Ruamel.Yaml>=1\", \"gone==2\", \"win; sys_platform == 'win32'\"]\n");
+        put(at(".venv/lib/python3.14/site-packages/ruamel_yaml-1.0.dist-info/METADATA"), "");
+        put(at(".venv/lib/python3.14/site-packages/ruamel/yaml.py"), "x = 1");
+        put(at(".venv/lib/python3.14/site-packages/six.py"), "");
+        put(at(".venv/lib/python3.14/site-packages/pip/main.py"), "");
+        let copied = python(dir.path(), "app", to.path()).unwrap();
+        assert_eq!(copied, Copied { packages: 1, missing: vec!["gone".into()] });
+        assert!(to.path().join("site/ruamel/yaml.py").is_file() && to.path().join("site/six.py").is_file() && !to.path().join("site/pip").exists());
+
+        put(at("web/composer.json"), "{\"require\": {\"php\": \"^8\", \"acme/a\": \"1\", \"acme/b\": \"1\"}}");
+        put(at("web/vendor/acme/a/A.php"), "");
+        put(at("web/vendor/autoload.php"), "");
+        assert_eq!(php(dir.path(), "web", to.path()).unwrap(), Copied { packages: 1, missing: vec!["acme/b".into()] });
+        assert!(to.path().join("web/vendor/autoload.php").is_file());
+
+        put(at("gems/rack-3.0.0/lib/rack.rb"), "");
+        let lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.0.0)\n      webrick (>= 1)\n    ../x (1)\n    puma (6.0.0)\n\nDEPENDENCIES\n  rack\n";
+        let copied = ruby_from(&[at("gems")], lock, to.path()).unwrap();
+        assert_eq!(copied, Copied { packages: 1, missing: vec!["puma-6.0.0".into()] });
+        assert!(to.path().join("gems/rack-3.0.0/lib/rack.rb").is_file());
+    }
 
     #[test]
     fn only_the_modules_of_the_lock_file_are_copied() {

@@ -1,11 +1,12 @@
 //! Which functions of a project are worth fuzzing: those that read bytes, a stream, text or a file.
 //!
-//! This reads the source and nothing else. It finds functions by their signature, in Go, Rust, C and
-//! JavaScript, and the fuzz tests that the project has. The order is a guess, and each target says what it is
+//! This reads the source and nothing else. It finds functions by their signature, in each language that
+//! chennai can fuzz, and the fuzz tests that the project has. The order is a guess, and each target says what it is
 //! based on.
 
 use super::spec::Language;
 use super::known::{self, Reach};
+use super::languages::{self, closing};
 use super::{existing, store};
 use crate::agent::patch::project_files;
 use regex::Regex;
@@ -98,7 +99,7 @@ fn is_left_out(file: &str) -> bool {
         p.starts_with('.') || matches!(
             *p,
             "vendor" | "third_party" | "node_modules" | "testdata" | "examples" | "example" | "benches" | "tests"
-                | "test" | "mocks" | "__tests__" | "__mocks__" | "fixtures"
+                | "test" | "spec" | "mocks" | "__tests__" | "__mocks__" | "fixtures"
         )
     }) || [".test.", ".spec.", ".poku.", ".min.", ".d.", ".config."].iter().any(|m| parts.last().is_some_and(|p| p.contains(m)))
 }
@@ -106,7 +107,10 @@ fn is_left_out(file: &str) -> bool {
 /// The functions of a file that read input.
 fn functions(source: &Source<'_>) -> Vec<Target> {
     let (file, text) = (source.file, source.text);
-    let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs"].iter().any(|e| file.ends_with(e));
+    let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs", "_test.py", "/conftest.py", "/setup.py", "Test.php", "_test.rb", "_spec.rb"]
+        .iter()
+        .any(|e| file.ends_with(e))
+        || file.rsplit('/').next().is_some_and(|n| n.starts_with("test_"));
     if is_left_out(file) || of_tests {
         return Vec::new();
     }
@@ -213,25 +217,15 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
                 add(Language::Javascript, name.as_str(), whole.start(), takes, input, code);
             }
         }
-        _ => {}
+        _ => {
+            if let Some((language, found)) = languages::methods(file, text) {
+                for m in found {
+                    add(language, &m.name, m.at, &m.parameters, m.input, &text[m.body.clone()]);
+                }
+            }
+        }
     }
     out
-}
-
-/// Where the parenthesis closes that is open at the beginning.
-fn closing(text: &str) -> Option<usize> {
-    let mut depth = 1;
-    for (at, c) in text.char_indices().take(2000) {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return Some(at);
-        }
-    }
-    None
 }
 
 /// JavaScript has no types, so the name of the first parameter has to say what it is.
@@ -363,6 +357,23 @@ fn risks(language: Language, body: &str) -> Vec<&'static str> {
                 out.push("sets properties by name");
             }
         }
+        Language::Python | Language::Php | Language::Ruby => {
+            if has(&["re.", "preg_", "=~", ".match", ".gsub", ".scan("]) {
+                out.push("matches regular expressions");
+            }
+            if has(&["subprocess", "os.system", "shell_exec", "proc_open", "exec(", "popen", "system(", "Open3", "spawn("]) {
+                out.push("starts programs");
+            }
+            if has(&["open(", "extractall", ".extract", "file_put_contents", "fopen", "File.", "FileUtils", "mkdir", "shutil", "unlink"]) {
+                out.push("works with files");
+            }
+            if has(&["eval(", "pickle", "marshal", "yaml.load", "unserialize(", "Marshal", "YAML.load", "unsafe_load", "getattr(", "send(", "constantize"]) {
+                out.push("makes code or objects out of data");
+            }
+            if has(&["struct.unpack", "unpack(", "from_bytes", "ord("]) {
+                out.push("reads numbers out of bytes");
+            }
+        }
         _ => {
             if has(&["memcpy(", "memmove(", "strcpy(", "strcat(", "sprintf("]) {
                 out.push("copies memory");
@@ -375,7 +386,7 @@ fn risks(language: Language, body: &str) -> Vec<&'static str> {
             }
         }
     }
-    if has(&["for ", "while ", "while(", "loop {"]) {
+    if has(&["for ", "while ", "while(", "loop {", "foreach", ".each"]) {
         out.push("loops over what it reads");
     }
     out
@@ -398,7 +409,7 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
     let mut all: Vec<Target> = Vec::new();
     for file in project_files(project)? {
         let ending = file.rsplit('.').next().unwrap_or_default();
-        let known = ["go", "rs", "c", "cc", "cpp", "cxx", "java", "kt", "py", "js", "ts", "mjs", "cjs", "mts", "cts"].contains(&ending);
+        let known = ["go", "rs", "c", "cc", "cpp", "cxx", "js", "ts", "mjs", "cjs", "mts", "cts"].contains(&ending) || languages::methods(&file, "").is_some();
         if !known || only.is_some_and(|o| !o.contains(&file)) || crate::agent::change::is_output(&file) {
             continue;
         }

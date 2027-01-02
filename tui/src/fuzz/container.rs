@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 include!(concat!(env!("OUT_DIR"), "/fuzz_runner.rs"));
 
 /// Where the helper is in a container.
-const HELPER: &str = "/chennai-fuzz-runner";
+pub const HELPER: &str = "/chennai-fuzz-runner";
 /// The most of a line, and of all the output, that is read.
 const LINE: u64 = 64 * 1024;
 const OUTPUT: u64 = 64 << 20;

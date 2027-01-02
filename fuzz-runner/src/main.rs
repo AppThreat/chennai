@@ -9,6 +9,9 @@ mod run;
 
 #[cfg(unix)]
 fn main() {
+    if run::canary::is_called() {
+        return;
+    }
     let plan = std::env::args().nth(1).unwrap_or_default();
     if let Err(why) = run::plan(&plan) {
         println!("error\t{}", run::escaped(&why));

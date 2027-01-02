@@ -79,6 +79,8 @@ pub fn same(one: &str, other: &str) -> bool {
     one == other || (one.starts_with("hang|") && other.starts_with("hang|") && (nameless(one) || nameless(other)))
 }
 
+/// The last line that a driver of chennai prints about a defect.
+const DRIVER: &str = "chennai driver";
 const MAX_FRAMES: usize = 64;
 const MAX_SUMMARY: usize = 300;
 /// The frames that tell failures apart.
@@ -174,6 +176,21 @@ pub fn read(output: &str, ended: Ended) -> Option<Failure> {
             && rest.iter().any(|l| l.starts_with("Node.js v"))
         {
             return found(Kind::Panic, what, node_frames(&rest[1..]));
+        }
+        // A driver of chennai for another language has decided already that it is a defect.
+        if let Some(what) = trimmed.strip_prefix("Uncaught ")
+            && rest.iter().any(|l| l.trim_end() == DRIVER)
+        {
+            let class = what.split([':', ' ']).next().unwrap_or(what);
+            let memory = ["MemoryError", "OutOfMemoryError", "OutOfMemoryException"].iter().any(|e| class.ends_with(e));
+            return found(if memory { Kind::Memory } else { Kind::Panic }, what, node_frames(&rest[1..]));
+        }
+        if let Some(what) = trimmed.strip_prefix("Fatal Python error: ") {
+            return found(Kind::Crash, what, python_frames(rest));
+        }
+        // .NET ends the program itself, and names no files.
+        if trimmed == "Stack overflow." {
+            return found(Kind::Panic, "stack overflow", node_frames(&rest[1..]));
         }
         let go = trimmed.strip_prefix("panic: ").map(|w| (Kind::Panic, w)).or_else(|| {
             trimmed.strip_prefix("fatal error: ").map(|w| {
@@ -331,9 +348,24 @@ pub fn node_frames(lines: &[&str]) -> Vec<Frame> {
     out
 }
 
-/// Where a program in Node was when its time was nearly up.
-pub fn node_asked(output: &str) -> Vec<Frame> {
-    let Some(at) = output.rfind("Still running:\n") else { return Vec::new() };
+/// `  File "/work/src/a.py", line 3 in parse`, after a line that ends with `(most recent call first):`.
+fn python_frames(lines: &[&str]) -> Vec<Frame> {
+    let Some(at) = lines.iter().position(|l| l.ends_with("(most recent call first):")) else { return Vec::new() };
+    let frame = |line: &&str| {
+        let (file, rest) = line.trim_start().strip_prefix("File \"")?.split_once("\", line ")?;
+        let (number, function) = rest.split_once(" in ")?;
+        Some(Frame { function: function.to_string(), file: file.to_string(), line: number.parse().ok() })
+    };
+    lines[at + 1..].iter().map_while(frame).take(MAX_FRAMES).collect()
+}
+
+/// Where a program was when its time was up, as its driver or the runtime of its language says it.
+pub fn asked(output: &str) -> Vec<Frame> {
+    let Some(at) = output.rfind("Still running:\n") else {
+        let lines: Vec<&str> = output.lines().collect();
+        let last = lines.iter().rposition(|l| l.ends_with("(most recent call first):"));
+        return last.map_or(Vec::new(), |at| python_frames(&lines[at..]));
+    };
     node_frames(&output[at..].lines().skip(1).collect::<Vec<_>>())
 }
 
@@ -434,9 +466,15 @@ impl Failure {
         self.frames.iter().filter(move |f| is_project(&f.file))
     }
 
-    /// Whether JavaScript was in a regular expression, which is a function without a file.
+    /// Whether the program was in a regular expression, by the innermost function.
     pub fn in_expression(&self) -> bool {
-        let matches = |f: &Frame| f.file.is_empty() && ["RegExp.", "String."].iter().any(|s| f.function.starts_with(s));
+        let of = ["Regexp#", "String#match", "String#=~", "java.util.regex.", "System.Text.RegularExpressions."];
+        let matches = |f: &Frame| {
+            // In JavaScript it is a function without a file, and in Python one of the module `re`.
+            (f.file.is_empty() && ["RegExp.", "String."].iter().any(|s| f.function.starts_with(s)))
+                || ["/re/__init__.py", "/re.py", "/sre_compile.py"].iter().any(|e| f.file.ends_with(e))
+                || of.iter().any(|s| f.function.starts_with(s))
+        };
         self.frames.first().is_some_and(matches)
     }
 
@@ -486,16 +524,17 @@ impl Failure {
             Kind::LostResult => return "CWE-755",
             Kind::Difference => return "CWE-436",
             Kind::Check if has(&[".prototype"]) => return "CWE-1321",
-            Kind::Check if has(&["command run by a shell", "names the program"]) => return "CWE-78",
+            Kind::Check if has(&["command run by a shell", "command executed", "names the program"]) => return "CWE-78",
+            Kind::Check if has(&["is run as code"]) => return "CWE-94",
             Kind::Check if has(&["gives an option to the program"]) => return "CWE-88",
-            Kind::Check if has(&["file outside of the project"]) => return "CWE-22",
+            Kind::Check if has(&["file outside of"]) => return "CWE-22",
             Kind::Check if has(&["names the host"]) => return "CWE-918",
             Kind::Check => return "CWE-20",
             Kind::Hang if has(&["regular expression"]) => return "CWE-1333",
             Kind::Hang => return "CWE-835",
             _ => {}
         }
-        if has(&["stack overflow", "stack-overflow", "maximum call stack"]) {
+        if has(&["stack overflow", "stack-overflow", "maximum call stack", "recursion depth", "stackoverflow", "stack level too deep"]) {
             "CWE-674"
         } else if self.kind == Kind::Memory || has(&["makeslice", "capacity overflow", "cap out of range", "invalid string length", "invalid array length", "allocation failed"]) {
             "CWE-789"
@@ -507,11 +546,11 @@ impl Failure {
             "CWE-787"
         } else if has(&["buffer-overflow", "buffer-underflow"]) {
             "CWE-125"
-        } else if has(&["divide by zero", "division by zero", "divisor of zero"]) {
+        } else if has(&["divide by zero", "division by zero", "divisor of zero", "/ by zero", "divided by 0", "dividebyzero", "modulo by zero"]) {
             "CWE-369"
-        } else if has(&["nil pointer", "null pointer", "near zero"]) {
+        } else if has(&["nil pointer", "null pointer", "near zero", "nullpointer", "nullreference", "nonetype", " on null", "for nil"]) {
             "CWE-476"
-        } else if has(&["out of range", "out of bounds", "slice index", "range end index", "range start index"]) {
+        } else if has(&["out of range", "out of bounds", "slice index", "range end index", "range start index", "outofbounds", "outside the bounds", "argumentoutofrange"]) {
             "CWE-129"
         } else if has(&["overflow"]) {
             "CWE-190"
@@ -688,6 +727,42 @@ mod tests {
     }
 
     #[test]
+    fn errors_that_a_driver_reports() {
+        let ended = Ended { exit: Some(70), signal: None };
+        let of = |what: &str| read(&format!("Uncaught {what}\n    at parse (/work/src/a.py:3)\n\nchennai driver\n"), ended).unwrap();
+        for (what, kind, cwe) in [
+            ("IndexError: list index out of range", Kind::Panic, "CWE-129"),
+            ("KeyError: 'name'", Kind::Panic, "CWE-248"),
+            ("AttributeError: 'NoneType' object has no attribute 'x'", Kind::Panic, "CWE-476"),
+            ("NoMethodError: undefined method 'x' for nil", Kind::Panic, "CWE-476"),
+            ("Error: Call to a member function x() on null", Kind::Panic, "CWE-476"),
+            ("java.lang.NullPointerException: null", Kind::Panic, "CWE-476"),
+            ("java.lang.ArrayIndexOutOfBoundsException: Index 7 out of bounds for length 2", Kind::Panic, "CWE-129"),
+            ("java.lang.OutOfMemoryError: Java heap space", Kind::Memory, "CWE-789"),
+            ("System.ArgumentOutOfRangeException: Index was out of range", Kind::Panic, "CWE-129"),
+            ("RecursionError: maximum recursion depth exceeded", Kind::Panic, "CWE-674"),
+            ("DivisionByZeroError: Modulo by zero", Kind::Panic, "CWE-369"),
+        ] {
+            let failure = of(what);
+            assert_eq!((failure.kind, failure.cwe()), (kind, cwe), "{what}");
+            assert_eq!(failure.frames[0], Frame { function: "parse".into(), file: "/work/src/a.py".into(), line: Some(3) });
+        }
+        // Only the words of an error, which a reader may print about a damaged file.
+        assert!(read("Uncaught IndexError: list index out of range\n", ended).is_none());
+    }
+
+    #[test]
+    fn a_python_program_that_hangs_says_where_it_is() {
+        let text = "Running: /tmp/i\nCurrent thread 0x1 (most recent call first):\n  File \"/usr/local/lib/python3.15/re/__init__.py\", line 166 in match\n\
+                    \x20 File \"/work/src/r.py\", line 3 in parse\n  File \"/work/target/harness/harness.py\", line 3 in fuzz\n\nrecord a\n";
+        let failure = Failure { kind: Kind::Hang, summary: String::new(), frames: asked(text) };
+        assert_eq!((failure.frames.len(), failure.frames[1].line), (3, Some(3)));
+        assert_eq!(failure.signature(own), "hang|expression|parse");
+        let text = text.replace("Running: /tmp/i", "Fatal Python error: Segmentation fault\n");
+        assert_eq!(read(&text, Ended { exit: None, signal: Some(11) }).unwrap().kind, Kind::Crash);
+    }
+
+    #[test]
     fn what_a_harness_checks_has_the_weakness_that_it_shows() {
         let of = |what: &str| {
             let text = format!("Uncaught CHECK FAILED: {what}\n    at set (file:///work/src/a.js:3:9)\n");
@@ -706,11 +781,11 @@ mod tests {
     fn two_expressions_that_hang_are_two_failures() {
         let of = |function: &str| {
             let text = format!("Still running:\n    at RegExp.test (<anonymous>)\n    at {function} (file:///work/src/a.js:3:9)\n    at parse (file:///work/src/a.js:9:9)\n");
-            Failure { kind: Kind::Hang, summary: String::new(), frames: node_asked(&text) }.signature(own)
+            Failure { kind: Kind::Hang, summary: String::new(), frames: asked(&text) }.signature(own)
         };
         assert_eq!(of("one"), "hang|expression|one");
         assert_ne!(of("one"), of("other"));
-        let loops = Failure { kind: Kind::Hang, summary: String::new(), frames: node_asked("Still running:\n    at one (/work/src/a.js:3:9)\n    at parse (/work/src/a.js:9:9)\n") };
+        let loops = Failure { kind: Kind::Hang, summary: String::new(), frames: asked("Still running:\n    at one (/work/src/a.js:3:9)\n    at parse (/work/src/a.js:9:9)\n") };
         assert_eq!(loops.signature(own), "hang||parse");
     }
 }

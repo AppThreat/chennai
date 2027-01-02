@@ -169,7 +169,7 @@ pub fn stack(bench: &Bench, output: &str, ran: &Ran) -> Vec<Place> {
     let signal = ran.exit.strip_prefix("signal ").and_then(|s| s.parse().ok());
     let ended = failure::Ended { exit: ran.exit.parse().ok(), signal };
     let asked = output.find("SIGQUIT: quit").map(|at| format!("panic: stopped\n{}", &output[at..]));
-    let mut frames = if ran.kind.as_deref() == Some("hang") { failure::node_asked(output) } else { Vec::new() };
+    let mut frames = if ran.kind.as_deref() == Some("hang") { failure::asked(output) } else { Vec::new() };
     if frames.is_empty() {
         frames = failure::read(asked.as_deref().unwrap_or(output), ended).map(|f| f.frames).unwrap_or_default();
     }
@@ -197,10 +197,19 @@ fn name_of(file: &str) -> (String, Option<String>) {
         let version = store.strip_prefix(&name.replace('/', "+")).and_then(|v| v.split(['_', '(']).next()).filter(|v| v.starts_with('@'));
         return (path.trim_start_matches('/').into(), Some(visible(&format!("{name}{}", version.unwrap_or_default()))));
     }
+    if let Some((_, inside)) = file.strip_prefix("/work/src/").and_then(|f| f.rsplit_once("vendor/")).filter(|_| file.ends_with(".php")) {
+        let end = inside.match_indices('/').nth(1).map_or(inside.len(), |(at, _)| at);
+        let (name, path) = inside.split_at(end);
+        return (path.trim_start_matches('/').into(), Some(visible(name)));
+    }
     if let Some(own) = file.strip_prefix("/work/src/") {
         return (own.into(), None);
     }
-    for packages in ["/work/cache/mod/", "/work/crates/"] {
+    if let Some(inside) = file.strip_prefix("/work/packages/site/").filter(|f| f.contains('/')) {
+        let (package, path) = inside.split_once('/').unwrap_or((inside, ""));
+        return (path.into(), Some(visible(package)));
+    }
+    for packages in ["/work/packages/gems/", "/work/cache/mod/", "/work/crates/"] {
         let Some(inside) = file.strip_prefix(packages) else { continue };
         // A module of Go has its version after the last `@`, and a crate after the last `-`.
         let end = match inside.find('@') {

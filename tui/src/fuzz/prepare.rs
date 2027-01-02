@@ -1,6 +1,6 @@
 //! Writing a target: by a template, or by a model. Nothing of it is run here.
 
-use super::known;
+use super::{known, languages};
 use super::spec::{Case, FILE, Language, Spec, is_inside, is_name};
 use super::store::{self, Writer};
 use super::targets::Target;
@@ -96,7 +96,7 @@ the project, a generator of valid files, and files with one suspected defect eac
             "type": "object",
             "properties": {
                 "name": step("The name of the target: letters, digits, '-', '_' and '.'"),
-                "language": { "type": "string", "enum": ["go", "rust", "c", "javascript", "program"] },
+                "language": { "type": "string", "enum": super::spec::Language::ALL.map(super::spec::Language::name) },
                 "about": step("What is tested, in a sentence"),
                 "function": step("The function that reads the input"),
                 "file": step("Its file, relative to the project"),
@@ -156,7 +156,7 @@ pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Targe
         "" => known.map(|k| k.language),
         named => Language::parse(named),
     };
-    let language = language.ok_or("'language' is go, rust, c, javascript or program")?;
+    let language = language.ok_or_else(|| format!("'language' is one of {}", Language::ALL.map(Language::name).join(", ")))?;
     let list = |key: &str| input[key].as_array().cloned().unwrap_or_default();
     let mut spec = Spec {
         name: name.into(),
@@ -199,18 +199,20 @@ pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Targe
         files.extend(templates::sample_files(project, &samples[..samples.len().min(40)])?);
     }
     let has = |start: &str| files.iter().any(|(name, _)| name.starts_with(start));
+    let own = languages::harness_file(language).unwrap_or_default();
     let needs = match language {
         Language::Go => "harness/main.go",
         Language::Rust => "harness/Cargo.toml",
         Language::C => "harness/",
         Language::Javascript => "harness/harness.mjs",
         Language::Program => "",
+        _ => own.as_str(),
     };
     if !has(needs) && spec.build.command.is_empty() {
         return Err(format!("there is no {needs}"));
     }
     // chennai knows how to build these, and a command of a model often forgets a folder or the last copy.
-    if has(needs) && matches!(language, Language::Go | Language::Rust | Language::Javascript) {
+    if has(needs) && matches!(language, Language::Go | Language::Rust | Language::Javascript) || languages::driver(language).is_some() && has(needs) {
         spec.build.command.clear();
     }
     if !has("generator/") && !has("seeds/") {

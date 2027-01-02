@@ -1,5 +1,8 @@
 //! The plan of a run, and the running of the program.
 
+pub mod canary;
+mod search;
+
 use chennai_fuzz::failure::{self, Ended, Failure, Kind};
 use chennai_fuzz::mutate::{Base, base_of, mutate};
 use std::collections::{BTreeMap, HashMap};
@@ -23,6 +26,8 @@ const BATCH: Duration = Duration::from_millis(250);
 /// How long a batch has where hangs are known.
 const SHORT: Duration = Duration::from_millis(400);
 const KEPT_STDOUT: usize = 8 << 20;
+/// How many inputs that reach new code are kept to start from.
+const MUCH: usize = 5000;
 
 #[derive(Default, Clone)]
 struct Plan {
@@ -65,6 +70,9 @@ struct Plan {
     ask: i32,
     /// The type of the value in a corpus file of `go test`. Empty when the inputs are such files.
     go_type: String,
+    /// Folders with the code of the project, and the endings of its files, for the words in them.
+    words: Vec<PathBuf>,
+    word_endings: Vec<String>,
 }
 
 pub fn escaped(text: &str) -> String {
@@ -141,6 +149,8 @@ fn read_plan(path: &str) -> Result<Plan, String> {
             "most_kb" => plan.most_kb = number()?,
             "usual_kb" => plan.usual_kb = number()?,
             "not_own" => plan.not_own.push(value.into()),
+            "words" => plan.words.push(value.into()),
+            "word_ending" => plan.word_endings.push(value.into()),
             "signature" => plan.signature = value.into(),
             "keep_stdout" => plan.keep_stdout = true,
             "" => {}
@@ -163,10 +173,12 @@ pub fn plan(path: &str) -> Result<(), String> {
     let plan = read_plan(path)?;
     fs::create_dir_all(&plan.inputs).map_err(|e| format!("{}: {e}", plan.inputs.display()))?;
     fs::create_dir_all(&plan.out).map_err(|e| format!("{}: {e}", plan.out.display()))?;
+    canary::lay_out();
     match plan.mode.as_str() {
         "each" => each(&plan),
         "mutate" => many(&plan),
         "minimize" => minimize(&plan),
+        "search" => search::search(&plan),
         other => Err(format!("unknown mode {other}")),
     }
 }
@@ -182,6 +194,8 @@ struct Ran {
     took: Duration,
     peak_kb: u64,
     output: String,
+    /// What the input did that only it can have asked for.
+    did: Option<String>,
     /// Over all of standard output.
     hash: u64,
     stdout: Vec<u8>,
@@ -260,6 +274,7 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
     let mut command = Command::new(&args[0]);
     // For a program that can tell where it is, which has to do so before it is ended.
     command.env("CHENNAI_INPUT_MS", plan.input_ms.min(limit.as_millis() as u64).to_string());
+    command.env("PATH", canary::path());
     command.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(dir) = &plan.directory {
         command.current_dir(dir);
@@ -358,7 +373,7 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
     let peak_kb = if cfg!(target_os = "macos") { peak / 1024 } else { peak };
     let mut output = err.text();
     output.push_str(&out.text());
-    Ok(Ran { ended, timed_out, too_large, took, peak_kb, output, hash, stdout: whole })
+    Ok(Ran { ended, timed_out, too_large, took, peak_kb, output, did: canary::seen(), hash, stdout: whole })
 }
 
 impl Plan {
@@ -367,6 +382,17 @@ impl Plan {
     }
 
     fn judge(&self, ran: &Ran, input: u64) -> Option<Failure> {
+        let failed = self.read(ran, input);
+        // What an input got done says more than how the program ended after it. A driver that saw it says where.
+        match &ran.did {
+            Some(did) if failed.as_ref().is_none_or(|f| f.kind != Kind::Check) => {
+                Some(Failure { kind: Kind::Check, summary: did.clone(), frames: failed.map(|f| f.frames).unwrap_or_default() })
+            }
+            _ => failed,
+        }
+    }
+
+    fn read(&self, ran: &Ran, input: u64) -> Option<Failure> {
         if ran.timed_out {
             let mut frames = Vec::new();
             // What a program says when it is asked where it is.
@@ -376,7 +402,7 @@ impl Plan {
                 frames = failure::read(&ran.output, ran.ended).map(|f| f.frames).unwrap_or_default();
             }
             if frames.is_empty() {
-                frames = failure::node_asked(&ran.output);
+                frames = failure::asked(&ran.output);
             }
             let mut failure = Failure { kind: Kind::Hang, summary: format!("still running after {} ms", self.input_ms), frames };
             if failure.in_expression() {

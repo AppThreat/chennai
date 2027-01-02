@@ -18,6 +18,7 @@ pub mod finding;
 pub mod fix;
 pub mod judge;
 pub mod known;
+pub mod languages;
 pub mod page;
 pub mod prepare;
 pub mod run;

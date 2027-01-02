@@ -6,6 +6,7 @@
 //! a list of their records show when a reader leaves some out without an error.
 
 use super::deps::UNPACK_CRATES;
+use super::languages;
 use super::spec::{Language, Program, Spec};
 use super::store;
 use super::targets::Target;
@@ -53,7 +54,7 @@ int main(int argc, char **argv) {
 "#;
 
 /// Gives inputs to a harness in JavaScript, and looks for those that reach new code.
-pub const NODE: &str = include_str!("node.mjs");
+pub const NODE: &str = include_str!("drivers/node.mjs");
 /// Where it is in the container.
 pub const NODE_AT: &str = "/work/driver.mjs";
 
@@ -88,7 +89,7 @@ pub fn samples(project: &Path, function: &str) -> Vec<String> {
     let all: std::collections::BTreeSet<String> = all.into_iter().collect();
     let mut out: Vec<String> = Vec::new();
     for file in all.iter().filter(|f| super::fix::is_test(f)) {
-        let code = ["go", "rs", "c", "cc", "cpp", "js", "mjs", "cjs", "ts"].contains(&file.rsplit('.').next().unwrap_or_default());
+        let code = ["go", "rs", "c", "cc", "cpp", "js", "mjs", "cjs", "ts", "py", "php", "rb"].contains(&file.rsplit('.').next().unwrap_or_default());
         let Some(text) = code.then(|| text_of(project, file).ok()).flatten() else { continue };
         for (at, _) in text.match_indices(bare) {
             let after = &text[at + bare.len()..];
@@ -157,6 +158,7 @@ pub fn write(project: &Path, target: &Target) -> Result<(Spec, Files), String> {
         Language::Rust => rust(project, target)?,
         Language::C => c(project, target)?,
         Language::Javascript => javascript(project, target)?,
+        Language::Python | Language::Php | Language::Ruby => managed(project, target)?,
         Language::Program => return Err("a program needs --program with its command".into()),
     };
     spec.directory = directory;
@@ -398,6 +400,30 @@ fn javascript(project: &Path, target: &Target) -> Result<(String, Vec<(String, S
     Ok((directory, vec![("harness.mjs".into(), code)]))
 }
 
+/// The harness for a language with a driver of its own.
+fn managed(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>), String> {
+    let needs_more = || format!("{} {BY_HAND}", target.function);
+    if !super::spec::is_inside(&target.file) {
+        return Err("the path of the file is not plain".into());
+    }
+    let text = text_of(project, &target.file)?;
+    let line = |at: usize| text[..at].matches('\n').count() as u32 + 1;
+    let (_, methods) = languages::methods(&target.file, &text).ok_or_else(needs_more)?;
+    let method = methods.into_iter().find(|m| m.name == target.function && Some(line(m.at)) == target.line).ok_or_else(needs_more)?;
+    let driver = languages::driver(target.language).ok_or_else(needs_more)?;
+    let (directory, code) = match target.language {
+        Language::Python => {
+            let directory = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"].iter().find_map(|n| folder_with(project, &target.file, n)).unwrap_or_default();
+            let inside = target.file.strip_prefix(&directory).unwrap_or(&target.file).trim_start_matches('/');
+            let inside = inside.strip_prefix("src/").unwrap_or(inside);
+            (directory, languages::python::template(&method, inside))
+        }
+        Language::Php => (folder_with(project, &target.file, "composer.json").unwrap_or_default(), languages::php::template(&method, &target.file)),
+        _ => (folder_with(project, &target.file, "Gemfile.lock").unwrap_or_default(), languages::ruby::template(&method, &target.file)),
+    };
+    Ok((directory, vec![(driver.harness.into(), code.ok_or_else(needs_more)?)]))
+}
+
 /// A plain value for a parameter that has to be given, by its type or its name.
 fn javascript_argument(parameter: &str) -> Option<&'static str> {
     let (name, kind) = parameter.split_once(':').unwrap_or((parameter, ""));
@@ -510,6 +536,8 @@ pub fn test_script(spec: &Spec, command: &str) -> String {
         Language::Rust => format!(
             "export CARGO_HOME=/work/cache/cargo CARGO_TARGET_DIR=/work/cache/target CARGO_NET_OFFLINE=true\n{OWN_TOOLCHAIN}{UNPACK_CRATES}\n"
         ),
+        // The tests of Python import the code and its packages as the harness does.
+        Language::Python => "export PYTHONPATH=\"$CHENNAI_PATH\"\n".into(),
         _ => String::new(),
     };
     format!("mkdir -p /work/cache\ncd '{directory}'\n{prepared}cd '{directory}'\n{command}\n")
@@ -609,6 +637,19 @@ pub fn build_script(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> 
                 );
             }
         }
+        Language::Python | Language::Php | Language::Ruby => {
+            out.push_str(&format!("cd '{directory}'\n"));
+            if !own.is_empty() {
+                out.push_str(&format!("{own}\n"));
+            }
+            // A harness that cannot be loaded is known now, and not at each input.
+            let load: Vec<String> = languages::command(spec, 1024).unwrap_or_default().iter().map(|a| format!("'{a}'")).collect();
+            out.push_str(&format!("{}\n", load.join(" ")));
+            if let Some(driver) = languages::driver(spec.language).filter(|_| spec.generate.command.is_empty()) {
+                let generator = format!("/work/target/generator/{}", driver.generator);
+                out.push_str(&format!("if [ -f {generator} ]; then\n  {} {generator} /work/made/seeds /work/made/cases\nfi\n", driver.runs));
+            }
+        }
         Language::Program => out.push_str(&format!("cd '{directory}'\n{own}\n")),
     }
     if !spec.generate.command.is_empty() {
@@ -680,6 +721,9 @@ pub fn command(spec: &Spec, memory_mb: u64) -> Vec<String> {
     if spec.language == Language::Javascript {
         return [node(memory_mb), vec![javascript_harness(spec), "{files}".into()]].concat();
     }
+    if let Some(command) = languages::command(spec, memory_mb) {
+        return [command, vec!["{files}".into()]].concat();
+    }
     vec!["/work/bin/target".into(), "{files}".into()]
 }
 
@@ -688,19 +732,25 @@ pub fn not_own(spec: &Spec) -> Vec<String> {
     let mut out: Vec<String> = ["/usr/", "/rustc/", "/work/target/", "/work/cache/go", "(/", "../", "/build/", "/root/", "/lib/", "library/", "node:", NODE_AT]
         .map(String::from)
         .to_vec();
+    out.extend(languages::driver(spec.language).map(|d| format!("/work/{}", d.file)));
     let directory = spec.directory.trim_matches('/');
     out.push(if directory.is_empty() { "/work/src/chennaifuzz/".into() } else { format!("/work/src/{directory}/chennaifuzz/") });
     out
 }
 
 /// What every program under test gets in its environment.
-pub fn environment() -> Vec<(String, String)> {
+pub fn environment(spec: &Spec, work: &Path) -> Vec<(String, String)> {
+    let paths = languages::paths(spec, work).join(":");
     [
         ("RUST_BACKTRACE", "1"),
         ("GOTRACEBACK", "all"),
         // A program that asks for too much gets nothing, as it can on a real system.
         ("ASAN_OPTIONS", "detect_leaks=0:handle_abort=1:quarantine_size_mb=16:allocator_may_return_null=1"),
         ("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1"),
+        ("CHENNAI_PATH", paths.as_str()),
+        // The same input does the same each time, and the source is not written to.
+        ("PYTHONHASHSEED", "0"),
+        ("PYTHONDONTWRITEBYTECODE", "1"),
     ]
     .map(|(name, value)| (name.into(), value.into()))
     .to_vec()

@@ -17,24 +17,41 @@ pub enum Language {
     Rust,
     C,
     Javascript,
+    Python,
+    Php,
+    Ruby,
     /// A program that reads a file, whatever it is written in.
     #[default]
     Program,
 }
 
 impl Language {
+    pub const ALL: [Language; 8] = [
+        Language::Go,
+        Language::Rust,
+        Language::C,
+        Language::Javascript,
+        Language::Python,
+        Language::Php,
+        Language::Ruby,
+        Language::Program,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Language::Go => "go",
             Language::Rust => "rust",
             Language::C => "c",
             Language::Javascript => "javascript",
+            Language::Python => "python",
+            Language::Php => "php",
+            Language::Ruby => "ruby",
             Language::Program => "program",
         }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Language::Go, Language::Rust, Language::C, Language::Javascript, Language::Program].into_iter().find(|l| l.name() == name)
+        Language::ALL.into_iter().find(|l| l.name() == name)
     }
 
     /// The official images that can build it, the best first.
@@ -44,7 +61,24 @@ impl Language {
             Language::Rust => &["rust"],
             Language::C => &["gcc", "silkeh/clang", "rust", "golang"],
             Language::Javascript => &["node"],
+            Language::Python => &["python"],
+            Language::Php => &["php"],
+            Language::Ruby => &["ruby"],
             Language::Program => &[],
+        }
+    }
+
+    /// The image to name where none is there.
+    pub fn example_image(self) -> &'static str {
+        match self {
+            Language::Go => "golang:1.27",
+            Language::Rust => "rust:1",
+            Language::C => "gcc:15",
+            Language::Javascript => "node:26",
+            Language::Python => "python:3",
+            Language::Php => "php:8-cli",
+            Language::Ruby => "ruby:3",
+            Language::Program => "debian:stable",
         }
     }
 }

@@ -59,7 +59,7 @@ fn kinds(run: &Value) -> Vec<(String, String)> {
     all
 }
 
-fn has_all_four(name: &str, crash: &str) {
+fn has_all_four(name: &str, crash: &str) -> TempDir {
     let project = sample(&format!("{name}/planted"));
     let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "10", "--json", "--fail-on", "low"]);
     let run = json(&output);
@@ -73,13 +73,14 @@ fn has_all_four(name: &str, crash: &str) {
     let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
     // Two failures at one line with one kind of weakness are one finding, and which panics turn up is up to the seed.
     let all = run["results"].as_array().unwrap().iter().filter(|r| r["verdict"] == "confirmed");
-    let places: std::collections::BTreeSet<String> = all.map(|r| format!("{} {} {}", r["kind"], r["stack"][0]["file"], r["stack"][0]["line"])).collect();
+    let places: std::collections::BTreeSet<String> = all.map(|r| format!("{} {} {} {}", r["kind"], r["cwe"], r["stack"][0]["file"], r["stack"][0]["line"])).collect();
     assert_eq!(kept.as_array().unwrap().len(), places.len(), "{places:?}");
     for finding in kept.as_array().unwrap() {
         assert_eq!((finding["origin"].as_str(), finding["proof"]["kind"].as_str()), (Some("fuzz"), Some("execution")));
         assert!(finding["reproduction"]["command"].as_str().unwrap().starts_with("chennai fuzz repeat fuzz-"));
-        assert!(!matches!(finding["severity"].as_str(), Some("Critical" | "High")));
+        assert!(!matches!(finding["severity"].as_str(), Some("Critical" | "High")) || finding.to_string().contains("CWE-78"));
     }
+    project
 }
 
 fn has_none(name: &str) {
@@ -94,25 +95,25 @@ fn has_none(name: &str) {
 #[test]
 #[ignore = "needs a container engine with the image golang"]
 fn go_planted() {
-    has_all_four("go", "panic");
+    drop(has_all_four("go", "panic"));
 }
 
 #[test]
 #[ignore = "needs a container engine with the image rust"]
 fn rust_planted() {
-    has_all_four("rust", "panic");
+    drop(has_all_four("rust", "panic"));
 }
 
 #[test]
 #[ignore = "needs a container engine with the image gcc"]
 fn c_planted() {
-    has_all_four("c", "sanitizer");
+    drop(has_all_four("c", "sanitizer"));
 }
 
 #[test]
 #[ignore = "needs a container engine with the image node"]
 fn javascript_planted() {
-    has_all_four("javascript", "panic");
+    drop(has_all_four("javascript", "panic"));
 }
 
 #[test]
@@ -121,6 +122,41 @@ fn sound_versions_give_no_finding() {
     for name in ["go", "rust", "c", "javascript"] {
         has_none(name);
     }
+}
+
+/// The languages with a driver: the defects are found, one of them by a command that really ran, and the
+/// sound version is quiet though the search reached its code.
+fn managed(name: &str) {
+    let project = has_all_four(name, "panic");
+    let found: Value = serde_json::from_slice(&std::fs::read(project.path().join(".chen/agent-state/findings.json")).unwrap()).unwrap();
+    let command = found.as_array().unwrap().iter().any(|f| f.to_string().contains("CWE-78"));
+    assert!(command, "{name}: {found}");
+    let run = latest(project.path());
+    for result in run["results"].as_array().unwrap().iter().filter(|r| r["kind"] == "panic") {
+        assert!(result["stack"][0]["line"].is_u64(), "{name}: {result}");
+    }
+    has_none(name);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image python"]
+fn python_samples() {
+    managed("python");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image php"]
+fn php_samples() {
+    managed("php");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image ruby"]
+fn ruby_samples() {
+    managed("ruby");
 }
 
 /// Only the fuzzer of Go gets to these defects: one is behind four bytes, and one takes two values.
