@@ -72,6 +72,8 @@ Kotlin code is compiled with the compiler in the image `gradle`, or with one tha
 
 chennai makes an SBOM with cdxgen and runs `atom reachables` with it, or golem or rusi for Go and Rust. Functions that untrusted input is known to reach come first, and the reasons name what the input gets to, such as a file or a command. The model that writes a harness is told the same facts, so that it does not have to guess them from the text. When something is missing, chennai says what.
 
+A function also moves up when its work can multiply with each layer of the input: it looks up what a name refers to, calls itself for each thing that it finds, and does not remember what it has seen. Such a function is often private, so chennai names it in the reason and lists the functions that call it. This goes by the text of the code, and the run has to show whether an input really takes too long.
+
 The SBOM and the atom are kept and used again until the code changes. For a large project they take minutes and much memory. If you have slices already, give them:
 
 ```bash
@@ -150,6 +152,8 @@ fuzz-821821a9  Panic in labels.Parse on a damaged input (confirmed)
 ```
 
 `proven` on such a finding means that the program fails on this input. It does not say who can send the input, which you have to judge: a command line tool that stops on a file of its own user has a defect, and a service that one upload ends has a weakness. The severity is medium unless memory was corrupted by input that is known to be untrusted, which is high. chennai does not claim that code can be executed.
+
+Fuzzing is a flow of its own, apart from the [audit](audit.md) with its hunters and refuter. What confirms a result is that the input fails again in new processes, and no model takes part in that decision. No refuter asks whether others can send the input, or whether the harness uses the function as the project does, so check both before you report a result.
 
 **A run that finds nothing does not show that the code is safe.** It says how many inputs were tried in what time, and which targets were not reached. Look at those numbers before you rely on it.
 
