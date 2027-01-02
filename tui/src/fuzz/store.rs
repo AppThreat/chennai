@@ -258,7 +258,10 @@ const REQUEST: &str = "request.json";
 /// not part of the target, whose files can come from the project.
 pub fn keep_request(project: &Path, name: &str, attacker: &str, text: &str) -> Result<(), String> {
     let note = serde_json::json!({ "attacker": attacker, "text": text });
-    seal::write(&folder(project).join(name).join(REQUEST), &note.to_string())
+    let at = folder(project).join(name);
+    // A hunt says it of targets that are not written yet.
+    make(&at)?;
+    seal::write(&at.join(REQUEST), &note.to_string())
 }
 
 /// What [`keep_request`] kept: the attacker and the request.
@@ -398,6 +401,14 @@ pub fn asked(project: &Path, run: &Run) -> Option<Ask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_is_kept_before_there_is_a_target() {
+        let dir = tempfile::tempdir().unwrap();
+        keep_request(dir.path(), "read", "insider", "can a user of it do harm?").unwrap();
+        assert_eq!(request(dir.path(), "read"), ("insider".into(), "can a user of it do harm?".into()));
+        assert!(names(dir.path()).is_empty(), "a request alone is no target");
+    }
 
     #[test]
     fn old_builds_go_when_they_take_too_much_and_held_ones_stay() {
