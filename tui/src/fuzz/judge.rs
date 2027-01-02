@@ -27,6 +27,8 @@ const OUTPUT: usize = 6000;
 pub struct Candidate {
     /// Relative to the folder of the run.
     pub input: String,
+    /// The name of the file as the reader got it.
+    pub name: String,
     pub bytes: u64,
     pub origin: String,
     pub ran: Ran,
@@ -61,6 +63,7 @@ impl Candidate {
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Candidate {
             input,
+            name: String::new(),
             bytes: bytes.len() as u64,
             origin: visible(origin),
             ran: ran.clone(),
@@ -68,6 +71,11 @@ impl Candidate {
             records: None,
             lost: Vec::new(),
         })
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
     }
 
     /// The reader succeeded and left these records out.
@@ -82,6 +90,7 @@ impl Candidate {
         let _ = folder;
         Candidate {
             input: found.input.clone(),
+            name: found.name.clone(),
             bytes: found.bytes,
             origin: found.origin.clone(),
             ran: Ran {
@@ -107,6 +116,7 @@ impl Candidate {
             stack: Vec::new(),
             origin: self.origin.clone(),
             input: self.input.clone(),
+            name: self.name.clone(),
             bytes: self.bytes,
             minimized: None,
             minimized_bytes: None,
@@ -266,7 +276,7 @@ fn repeat(
     for (number, candidate) in candidates.iter().enumerate() {
         std::fs::create_dir_all(out.join("in")).map_err(|e| e.to_string())?;
         std::fs::copy(folder.join(&candidate.input), out.join(format!("in/{number}"))).map_err(|e| e.to_string())?;
-        files.push(format!("/out/in/{number}"));
+        files.push((format!("/out/in/{number}"), candidate.name.clone()));
     }
     let mut runs: BTreeMap<u64, Vec<(Ran, String)>> = BTreeMap::new();
     bench.each(&files, TIMES, input_ms, run.usual_kb, &out, cancel, &mut |ran| {
@@ -344,8 +354,12 @@ pub fn minimize(
     let out = bench.out("minimize")?;
     std::fs::copy(folder.join(&found.input), out.join("input")).map_err(|e| e.to_string())?;
     let mut plan = bench.plan("minimize");
-    plan.set("file", "/out/input").set("signature", &found.signature).set("seconds", seconds).set("usual_kb", usual_kb);
-    plan.all("base", bench.seeds.iter().map(|s| bench.inside(&s.path)));
+    plan.set("file", "/out/input");
+    if !found.name.is_empty() {
+        plan.set("file_name", &found.name);
+    }
+    plan.set("signature", &found.signature).set("seconds", seconds).set("usual_kb", usual_kb);
+    bench.bases(&mut plan);
     let mut same = false;
     bench.step(&plan, &out, Duration::from_secs(seconds + 60), cancel, &mut |said| {
         if let Said::Found(ran) = said {
@@ -361,7 +375,7 @@ pub fn minimize(
         let mut still = false;
         let again = bench.out("judge")?;
         std::fs::write(again.join("input"), &bytes).map_err(|e| e.to_string())?;
-        bench.each(&["/out/input".into()], 1, HANG_MS, usual_kb, &again, cancel, &mut |ran| {
+        bench.each(&[("/out/input".into(), found.name.clone())], 1, HANG_MS, usual_kb, &again, cancel, &mut |ran| {
             still = ran.kind.as_deref() == Some("hang");
         })?;
         if !still {
@@ -379,7 +393,7 @@ pub fn minimize(
 pub fn repeat_one(
     bench: &Bench,
     usual_kb: u64,
-    bytes: &[u8],
+    (name, bytes): (&str, &[u8]),
     hang: bool,
     lost_before: &[String],
     times: u32,
@@ -389,7 +403,7 @@ pub fn repeat_one(
     std::fs::write(out.join("input"), bytes).map_err(|e| e.to_string())?;
     let mut all = Vec::new();
     let input_ms = if hang { HANG_MS } else { bench.limits.input_ms };
-    let step = bench.each(&["/out/input".into()], times, input_ms, usual_kb, &out, cancel, &mut |ran| {
+    let step = bench.each(&[("/out/input".into(), name.into())], times, input_ms, usual_kb, &out, cancel, &mut |ran| {
         let text = |ending: &str| {
             let bytes = store::read_back(&out.join(format!("{}.{ending}", ran.kept)), 16 << 20).unwrap_or_default();
             String::from_utf8_lossy(&bytes).into_owned()

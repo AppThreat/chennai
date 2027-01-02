@@ -2,7 +2,9 @@
 //
 //   node driver.mjs HARNESS FILE...                              each file once
 //   node driver.mjs HARNESS --search CORPUS FAILED SECONDS SEED  inputs that reach new code. The one
-//                                                                that is tried is in /tmp/input
+//                                                                that is tried is in /tmp/input/
+//
+// What follows a `~` in the name of a file of CORPUS and FAILED is the name that the reader gets to see.
 //
 // A harness exports `fuzz(data, path)`, as one for Jazzer.js does. An error that a reader throws is its
 // answer to a damaged file. A TypeError, a RangeError and the like are not meant, so they end the
@@ -16,7 +18,7 @@ import { basename, resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
 const fs = require("node:fs");
-const { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, writeSync } = fs;
+const { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } = fs;
 
 /** A name that is nowhere else. The inputs that are searched have it in paths, commands and addresses. */
 const MARK = "chennai-mark";
@@ -330,7 +332,16 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
   mkdirSync(corpus, { recursive: true });
   mkdirSync(failed, { recursive: true });
   const names = readdirSync(corpus).sort();
-  const all = names.map((n) => readFileSync(`${corpus}/${n}`)).filter((b) => b.length <= MOST);
+  const all = names.map((n) => readFileSync(`${corpus}/${n}`));
+  // The name goes with the bytes.
+  const named = new WeakMap(all.map((bytes, n) => [bytes, names[n].includes("~") ? names[n].slice(names[n].indexOf("~") + 1) : ""]));
+  const as = (bytes, name) => {
+    if (name) named.set(bytes, name);
+    return bytes;
+  };
+  const nameOf = (bytes) => named.get(bytes) ?? "";
+  const suffix = (bytes) => (nameOf(bytes) ? `~${nameOf(bytes)}` : "");
+  all.splice(0, all.length, ...all.filter((b) => b.length <= MOST));
   if (!all.length) all.push(Buffer.from("{}"));
 
   let count = 0;
@@ -342,9 +353,15 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
   const ways = new Map();
   let took = 0;
   // It is still there when the clock, or a lack of memory, ends this process.
-  const path = `/tmp/input${process.env.CHENNAI_ENDING ?? ""}`;
+  const ending = process.env.CHENNAI_ENDING ?? "";
+  mkdirSync("/tmp/input", { recursive: true });
+  let path = "";
   const run = async (bytes) => {
     count += 1;
+    const name = nameOf(bytes);
+    const next = `/tmp/input/${name && name.endsWith(ending) ? name : `input${ending}`}`;
+    if (path && path !== next) rmSync(path, { force: true });
+    path = next;
     writeFileSync(path, bytes);
     const start = performance.now();
     clock.begin();
@@ -356,7 +373,7 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
     const way = stackOf(error).split("\n").slice(1, 4).join("|") || error.message;
     const times = (ways.get(way) ?? 0) + 1;
     ways.set(way, times);
-    if (times <= 3) keep(failed, `f${process.pid}-${ways.size}-${times}`, bytes);
+    if (times <= 3) keep(failed, `f${process.pid}-${ways.size}-${times}${suffix(bytes)}`, bytes);
     return true;
   };
   const quiet = (work) => {
@@ -441,7 +458,7 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
           default: join(out.subarray(0, at), Buffer.alloc(pick([2, 30, 1000]), out.subarray(at, to).length ? out.subarray(at, to) : "a"), out.subarray(at));
         }
       }
-      return out.subarray(0, MOST);
+      return as(out.subarray(0, MOST), nameOf(bytes));
     };
     // A part of an input many times over. The time has to grow with the length and not faster.
     const stretch = async () => {
@@ -450,7 +467,7 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
       const part = below(3) ? bytes.subarray(at, at + 1 + below(pick([2, 12, 80]))) : pick(known);
       const unit = part.length ? part : Buffer.from(pick([" ", "a", "(", "[", "\n", "<", "\\", "/", ".", "0"]));
       const [before, after] = [bytes.subarray(0, at), pick([bytes.subarray(at), Buffer.from("\u0000"), Buffer.alloc(0)])];
-      const of = (size) => Buffer.concat([before, Buffer.alloc(Math.max(size, unit.length), unit), after]);
+      const of = (size) => as(Buffer.concat([before, Buffer.alloc(Math.max(size, unit.length), unit), after]), nameOf(bytes));
       if (before.length + after.length > MOST / 2) return;
       let size = 8 << 10;
       await run(of(size));
@@ -475,7 +492,7 @@ async function search(once, coverage, [corpus, failed, seconds, seed], limit) {
         const fails = await run(bytes);
         if (isNew() && !fails && bytes.length < 64 << 10) {
           all.push(bytes);
-          keep(corpus, `c${process.pid}-${all.length}`, bytes);
+          keep(corpus, `c${process.pid}-${all.length}${suffix(bytes)}`, bytes);
         }
       }
       if (Date.now() - told > 1000) {

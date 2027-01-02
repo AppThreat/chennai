@@ -9,7 +9,7 @@ Read the code first: the function, what calls it, what it calls, and the tests a
 
 ## The harness
 
-It is a small program in `harness/` that reads each file named on its command line, one after the other, and gives it to the code of the project in the way that real callers do. Before each file it prints `Running: <path>` on standard error. An error that the reader returns is a right answer to a damaged file: go on with the next one. Never catch a panic, a signal or an exception that the project does not catch itself, never call another program, and never use the network, the clock or random numbers.
+It is a small program in `harness/` that reads each file named on its command line, one after the other, and gives it to the code of the project in the way that real callers do. Each file keeps its name, in a folder of its own, because many readers go by the name or its ending. So give the files of `seeds/` and `cases/` the names that the reader looks for. Where all need the same one, such as `meson.build`, put what tells them apart in front of a `~`: `blank-line~meson.build` arrives as `meson.build`. Before each file the harness prints `Running: <path>` on standard error. An error that the reader returns is a right answer to a damaged file: go on with the next one. Never catch a panic, a signal or an exception that the project does not catch itself, never call another program, and never use the network, the clock or random numbers.
 
 When the reader gives back records, print `record <text>` on standard output for each, and `ok` after the last one only when the reader reports success. That is how records that it drops without an error are found. Put each value into the line that a user of the result relies on, such as name, version and hash, because a value that is not printed can get lost without anyone seeing it. When chennai says that records differ, do not make them agree by printing less.
 
@@ -30,7 +30,7 @@ It is one file without dependencies, `generator/main.go`, `generator/main.rs`, `
 Beside a file `x` it can write two more:
 
 - `x.map`, with a line `<offset> <length> <note>` for each number in `x` that counts something, points somewhere or names a type. The fuzzer changes those places more often. This matters most for a large file that is mostly padding or text.
-- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others. Each line is exactly what the harness prints after `record `, so print the values in a fixed order with one space between them, and not the whole object as JSON. Give at least one valid file its `.records`, which shows that the two agree.
+- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others. Write what the file says and what a right reader gives back, and never what you expect of this code: when you see in the code that it drops a record or a version, list the record with its version all the same, because that difference is what gets reported. Each line is exactly what the harness prints after `record `, without that word, so print the values in a fixed order with one space between them, and not the whole object as JSON. Give at least one valid file its `.records`, which shows that the two agree.
 
 ## The cases
 

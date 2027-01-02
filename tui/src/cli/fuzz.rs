@@ -368,15 +368,25 @@ struct From<'a> {
 /// How often the model may correct what it wrote.
 const REPAIRS: u32 = 3;
 
-/// Build what the model wrote, and give it back with what is wrong until it works.
-fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &How<'_>, first: prepare::Prepared) -> Result<prepare::Prepared, String> {
+/// Build what the model wrote, and give it back with what is wrong until it works. Says whether it does.
+fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &How<'_>, first: prepare::Prepared) -> Result<(prepare::Prepared, bool), String> {
     let options = run::Options { image: how.image.map(String::from), ..Default::default() };
     let mut prepared = first;
+    let mut doubted = false;
     for round in 0..=REPAIRS {
         let target = store::load(project, &prepared.name)?;
-        let Some(wrong) = run::try_out(project, target, &options, &ctx.cancel, &mut |what| eprintln!("[fuzz] {what}"))? else {
-            eprintln!("[fuzz] It builds, and its valid files are read.");
-            return Ok(prepared);
+        let tried = run::try_out(project, target, &options, &ctx.cancel, &mut |what| eprintln!("[fuzz] {what}"))?;
+        let wrong = match (tried.wrong, tried.doubts) {
+            (Some(wrong), _) => wrong,
+            // Asked once: whoever wrote it may have a reason.
+            (None, Some(doubts)) if !doubted && round < REPAIRS => {
+                doubted = true;
+                doubts
+            }
+            _ => {
+                eprintln!("[fuzz] It builds, and its valid files are read.");
+                return Ok((prepared, true));
+            }
         };
         let start: Vec<&str> = wrong.lines().filter(|l| !l.trim().is_empty()).take(6).collect();
         eprintln!("[fuzz] {}", agent::markdown::visible(&start.join("\n  ")));
@@ -387,7 +397,7 @@ fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &H
         eprintln!("[fuzz] The model corrects it ({} of {REPAIRS}).", round + 1);
         prepared = prepare::by_model(ctx, project, &prepare::Asked { repair: Some(&wrong), ..*asked }, &mut |what| eprintln!("[fuzz] {what}"))?;
     }
-    Ok(prepared)
+    Ok((prepared, false))
 }
 
 /// What the model starts from, for the person: the first facts, and how many there are.
@@ -406,6 +416,7 @@ fn told_lines(told: &str, source: &str) -> Vec<String> {
 }
 
 fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: bool) -> Outcome {
+    let mut works = true;
     let prepared = if let Some(program) = how.program {
         if !chennai::fuzz::spec::is_name(asked) {
             refuse("with --program, TARGET is a name of letters, digits, '-', '_' and '.'");
@@ -458,7 +469,10 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
                 let wanted = prepare::Asked { name: &name, text: asked, known, facts: &facts.told, repair: log.as_deref(), replace: how.replace };
                 let written = prepare::by_model(&ctx, project, &wanted, &mut say);
                 let written = match written {
-                    Ok(first) if how.try_out => corrected(&ctx, project, &wanted, how, first),
+                    Ok(first) if how.try_out => corrected(&ctx, project, &wanted, how, first).map(|(prepared, right)| {
+                        works = right;
+                        prepared
+                    }),
                     written => written,
                 };
                 let used = ctx.token_ledger.lock().unwrap().snapshot();
@@ -482,14 +496,27 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
     };
     let prepared = prepared.unwrap_or_else(|e| refuse(&e));
     if as_json {
-        print(&json!({ "name": prepared.name, "folder": prepared.folder, "files": prepared.files, "written_by": prepared.writer.name() }));
-        return Ok(());
+        print(&json!({ "name": prepared.name, "folder": prepared.folder, "files": prepared.files, "written_by": prepared.writer.name(), "works": works }));
+        return ended(works);
     }
-    println!("{} is ready. Read it, and change what you like:", prepared.name);
+    let state = if works { "is ready. Read it, and change what you like" } else { "is written and does not work yet. Its files" };
+    println!("{} {state}:", prepared.name);
     for file in &prepared.files {
         println!("  {}", prepared.folder.join(file).display());
     }
-    println!("{}Next: chennai fuzz run {} --allow-fuzz", if how.try_out { "" } else { "Nothing was run. " }, prepared.name);
+    if works {
+        println!("{}Next: chennai fuzz run {} --allow-fuzz", if how.try_out { "" } else { "Nothing was run. " }, prepared.name);
+    } else {
+        println!("Next: correct them, or run `chennai fuzz prepare {} --repair --allow-fuzz`", prepared.name);
+    }
+    ended(works)
+}
+
+/// A target that does not work is a failure for a script.
+fn ended(works: bool) -> Outcome {
+    if !works {
+        processes::exit(1);
+    }
     Ok(())
 }
 
@@ -512,9 +539,11 @@ fn repeat(project: &Path, what: &str, target: Option<&str>, times: u32, o: &Fuzz
     let cancel: Arc<AtomicBool> = Arc::default();
     processes::stop_softly(&cancel);
     let bench = run::build(project, target, &asked(o), &cancel, &mut |what| eprintln!("[fuzz] {what}")).unwrap_or_else(|e| refuse(&e));
+    // A file of the person keeps the name that it has.
+    let seen = known.as_ref().map_or_else(|| run::seen_name(&Path::new(what).file_name().unwrap_or_default().to_string_lossy()), |k| run::seen_name(&k.name));
     let hang = known.as_ref().is_some_and(|k| k.kind == "hang");
     let lost = known.as_ref().map(|k| k.lost.clone()).unwrap_or_default();
-    let all = judge::repeat_one(&bench, usual, &bytes, hang, &lost, times, &cancel).unwrap_or_else(|e| refuse(&e));
+    let all = judge::repeat_one(&bench, usual, (&seen, &bytes), hang, &lost, times, &cancel).unwrap_or_else(|e| refuse(&e));
     let failed = all.iter().filter(|(ran, ..)| ran.kind.is_some()).count();
     let first = all.iter().find(|(ran, ..)| ran.kind.is_some());
     if o.json {

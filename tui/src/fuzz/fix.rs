@@ -87,7 +87,7 @@ impl Case {
     pub fn fails(&self, root: &Path, state: &Path, cancel: &AtomicBool) -> Result<bool, String> {
         let bench = run::build(root, self.beside(state), &self.options, cancel, &mut |_| {})?;
         let hang = self.found.kind == "hang";
-        let all = judge::repeat_one(&bench, self.run.usual_kb, &self.input()?, hang, &self.found.lost, 1, cancel)?;
+        let all = judge::repeat_one(&bench, self.run.usual_kb, (&self.found.name, &self.input()?), hang, &self.found.lost, 1, cancel)?;
         Ok(all.iter().any(|(ran, ..)| ran.kind.is_some()))
     }
 

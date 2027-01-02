@@ -119,6 +119,11 @@ fn get(bytes: &[u8], at: usize, width: usize, big: bool) -> u64 {
     if big { part.iter().fold(0, add) } else { part.iter().rev().fold(0, add) }
 }
 
+/// Which of `count` valid inputs input `number` is made from.
+pub fn base_of(count: usize, seed: u64, number: u64) -> usize {
+    Rng::of(seed, number).below(count)
+}
+
 /// Input `number` of the run with `seed`. The same arguments always give the same bytes.
 pub fn mutate(bases: &[Base], seed: u64, number: u64) -> Vec<u8> {
     if bases.is_empty() {

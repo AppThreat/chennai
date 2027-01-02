@@ -103,6 +103,9 @@ pub struct Found {
     pub origin: String,
     /// The input, relative to the folder of the run.
     pub input: String,
+    /// The name of the file as the reader got it, where it had one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub bytes: u64,
     /// The same failure with a smaller or less changed input.
     #[serde(default, skip_serializing_if = "Option::is_none")]

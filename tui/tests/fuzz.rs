@@ -71,8 +71,10 @@ fn has_all_four(name: &str, crash: &str) {
     // Each is a finding of the project, with the command that repeats it.
     let kept = project.path().join(".chen/agent-state/findings.json");
     let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
-    let confirmed = kinds.iter().filter(|k| k.1 == "confirmed").count();
-    assert_eq!(kept.as_array().unwrap().len(), confirmed);
+    // Two failures at one line with one kind of weakness are one finding, and which panics turn up is up to the seed.
+    let all = run["results"].as_array().unwrap().iter().filter(|r| r["verdict"] == "confirmed");
+    let places: std::collections::BTreeSet<String> = all.map(|r| format!("{} {} {}", r["kind"], r["stack"][0]["file"], r["stack"][0]["line"])).collect();
+    assert_eq!(kept.as_array().unwrap().len(), places.len(), "{places:?}");
     for finding in kept.as_array().unwrap() {
         assert_eq!((finding["origin"].as_str(), finding["proof"]["kind"].as_str()), (Some("fuzz"), Some("execution")));
         assert!(finding["reproduction"]["command"].as_str().unwrap().starts_with("chennai fuzz repeat fuzz-"));
@@ -346,6 +348,39 @@ func main() {
 	panic("nothing was possible")
 }
 "#;
+
+/// Many a reader goes by the name of its file, so each input has to keep its own.
+#[test]
+#[ignore = "needs a container engine with the image node"]
+fn a_reader_gets_the_name_of_its_file() {
+    let project = tempfile::tempdir().unwrap();
+    let at = |name: &str| project.path().join(name);
+    write(at("package.json"), "{\"name\": \"by-name\", \"version\": \"1.0.0\", \"type\": \"module\"}\n");
+    write(
+        at("lib/read.js"),
+        "import { basename } from \"node:path\";\nexport function read(text, path) {\n  if (basename(path) !== \"meson.build\") throw new Error(\"not mine\");\n  \
+         const [name, version] = text.split(\" \");\n  return `${name} ${version.trim()}`;\n}\n",
+    );
+    let target = |name: &str| at(".chennai/fuzz/read").join(name);
+    write(
+        target("harness/harness.mjs"),
+        "import { read } from \"../../src/lib/read.js\";\nexport function fuzz(data, path) {\n  console.log(`record ${read(data.toString(), path)}`);\n  console.log(\"ok\");\n}\n",
+    );
+    write(target("seeds/one~meson.build"), "a 1");
+    write(target("seeds/one~meson.build.records"), "a 1\n");
+    write(target("seeds/two~meson.build"), "b 2");
+    write(target("target.toml"), "name = \"read\"\nlanguage = \"javascript\"\nfile = \"lib/read.js\"\n");
+    let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "6", "--json"]);
+    let run = json(&output);
+    assert!(!said(&output).contains("refuses"), "{}", said(&output));
+    // A text without a space has no version. Only an input with the name gets that far.
+    let all = run["results"].as_array().unwrap();
+    let found = all.iter().find(|r| r["verdict"] == "confirmed").unwrap_or_else(|| panic!("{}", said(&output)));
+    assert_eq!((found["kind"].as_str(), found["name"].as_str()), (Some("panic"), Some("meson.build")), "{found}");
+    assert!(found["minimized"].is_string(), "{found}");
+    let again = fuzz(project.path(), &["repeat", found["id"].as_str().unwrap(), "--allow-fuzz"]);
+    assert!(said(&again).contains("It fails in 1 of 1"), "{}", said(&again));
+}
 
 #[test]
 #[ignore = "needs a container engine with the image golang"]

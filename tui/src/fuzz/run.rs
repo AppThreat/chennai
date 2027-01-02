@@ -81,6 +81,20 @@ pub struct Input {
     pub records: Option<Vec<String>>,
     /// How it failed in an earlier run.
     pub signature: Option<String>,
+    /// The name of the file as the reader gets it. Empty when it has none.
+    pub given: String,
+}
+
+/// The name that the reader of a file gets to see. What stands before a `~` only tells files apart, and so
+/// does the number of a sample of the project. Empty when there is no plain one.
+pub fn seen_name(name: &str) -> String {
+    let name = name.split_once('~').map_or(name, |(_, name)| name);
+    let name = match name.strip_prefix("sample-").and_then(|n| n.split_once('-')) {
+        Some((number, name)) if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => name,
+    };
+    let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || "._-+@".contains(c));
+    if plain && !matches!(name, "" | "." | "..") && name.len() <= 120 { name.into() } else { String::new() }
 }
 
 /// The image for a target: the one that the person named, the one of the target, or an official one
@@ -298,7 +312,7 @@ pub fn build(
             let path = given.join(&name);
             write(&path, store::read_back(&input, MOST_INPUT)?)?;
             let records = Some(found.lost).filter(|l| !l.is_empty());
-            cases.push(Input { about: "the input that failed before".into(), name, control: false, path, records, signature: Some(found.signature) });
+            cases.push(Input { about: "the input that failed before".into(), name, control: false, path, records, signature: Some(found.signature), given: seen_name(&found.name) });
         }
     }
     notes.dedup();
@@ -329,7 +343,7 @@ fn give_seeds(spec: &Spec, project: &Path, source: &Path, to: &Path, notes: &mut
     let mut give = |name: &str, bytes: &[u8]| -> Result<(), String> {
         number += 1;
         let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
-        write(&to.join(format!("{number:03}-{name}")), bytes)
+        write(&to.join(format!("{number:03}~{name}")), bytes)
     };
     if !spec.existing.is_empty() && spec.language == Language::Go {
         let corpus = source.join(&spec.directory).join("testdata/fuzz").join(&spec.existing);
@@ -380,7 +394,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
             let path = folder.join(&name);
             let records = PathBuf::from(format!("{}.records", path.display()));
             let records = records.is_file().then(|| text_at(&records).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect());
-            out.push(Input { about: name.clone(), name, control, path, records, signature: None });
+            out.push(Input { about: name.clone(), given: seen_name(&name), name, control, path, records, signature: None });
         }
         Ok(out)
     };
@@ -415,7 +429,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
         let name = file.file_name().map_or_else(|| "input".into(), |n| n.to_string_lossy().into_owned());
         let path = given.join(format!("more-{number}"));
         write(&path, store::read_back(&crate::shared::places::resolved(file), MOST_INPUT)?)?;
-        cases.push(Input { about: format!("the file {name}"), name, control: false, path, records: None, signature: None });
+        cases.push(Input { about: format!("the file {name}"), given: seen_name(&name), name, control: false, path, records: None, signature: None });
     }
     Ok((seeds, cases))
 }
@@ -514,10 +528,20 @@ impl Bench {
         Ok(out)
     }
 
-    /// Run each file by itself, `times` times.
+    /// The valid files as the start of changed ones, each with its name.
+    pub fn bases(&self, plan: &mut Plan) {
+        for seed in &self.seeds {
+            plan.set("base", self.inside(&seed.path));
+            if !seed.given.is_empty() {
+                plan.set("base_name", &seed.given);
+            }
+        }
+    }
+
+    /// Run each file by itself, `times` times. With each goes the name that the reader gets, or none.
     pub fn each(
         &self,
-        files: &[String],
+        files: &[(String, String)],
         times: u32,
         input_ms: u64,
         usual_kb: u64,
@@ -526,7 +550,13 @@ impl Bench {
         said: &mut dyn FnMut(&Ran),
     ) -> Result<Step, String> {
         let mut plan = self.plan("each");
-        plan.all("file", files).set("times", times).set("input_ms", input_ms).set("keep_stdout", "").set("usual_kb", usual_kb);
+        for (file, name) in files {
+            plan.set("file", file);
+            if !name.is_empty() {
+                plan.set("file_name", name);
+            }
+        }
+        plan.set("times", times).set("input_ms", input_ms).set("keep_stdout", "").set("usual_kb", usual_kb);
         let most = Duration::from_millis(input_ms + 2000) * times * files.len() as u32 + Duration::from_secs(60);
         self.step(&plan, out, most, cancel, &mut |line| {
             if let Said::Ran(ran) = line {
@@ -548,7 +578,10 @@ pub fn lost(records: Option<&Vec<String>>, said: &str) -> Vec<String> {
     }
     let mut out = Vec::new();
     for record in expected {
-        match read.get_mut(record.as_str()).filter(|n| **n > 0) {
+        // Some write the whole line that the harness prints.
+        let bare = record.strip_prefix("record ").map(str::trim);
+        let key = [Some(record.as_str()), bare].into_iter().flatten().find(|k| read.get(k).is_some_and(|n| *n > 0));
+        match key.and_then(|k| read.get_mut(k)) {
             Some(left) => *left -= 1,
             None => out.push(record.clone()),
         }
@@ -558,7 +591,7 @@ pub fn lost(records: Option<&Vec<String>>, said: &str) -> Vec<String> {
 
 /// Whether the harness prints at least one of these records as it is expected.
 fn some_read(expected: &[String], said: &str) -> bool {
-    said.lines().filter_map(|l| l.strip_prefix("record ")).any(|l| expected.iter().any(|e| e == l.trim()))
+    said.lines().any(|l| l.starts_with("record ") && expected.iter().any(|e| e == l.trim() || e == l[7..].trim()))
 }
 
 /// Why records that are missing may only be written in another way, where no record was ever seen as expected.
@@ -747,9 +780,44 @@ fn steps(
     Ok(())
 }
 
-/// Build a target and read its files once, for the one who wrote it. Returns what is wrong, if anything
-/// is, and `Err` when that could not be found out.
-pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &AtomicBool, tell: &mut dyn FnMut(&str)) -> Result<Option<String>, Refused> {
+/// What a first look at a new target gave.
+#[derive(Default)]
+pub struct Tried {
+    /// What keeps it from working.
+    pub wrong: Option<String>,
+    /// What its writer should look at again. It works all the same.
+    pub doubts: Option<String>,
+}
+
+/// Whether the words for a case say that the reader loses something.
+fn says_lost(about: &str) -> bool {
+    let about = about.to_lowercase();
+    ["dropped", "drops", "is lost", "are lost", "gets lost", "get lost", "loses", "without an error", "silently", "leaves out", "left out", "vanish"]
+        .iter()
+        .any(|w| about.contains(w))
+}
+
+/// The cases that tell of a loss and expect it, so that it is never reported.
+fn expected_losses(inputs: &[Input], tried: &[Case]) -> Option<String> {
+    let works = |name: &str| tried.iter().any(|c| c.name == name && !c.control && c.failed.is_none());
+    let of: Vec<&Input> = inputs.iter().filter(|i| i.records.as_ref().is_some_and(|r| !r.is_empty()) && says_lost(&i.about) && works(&i.name)).collect();
+    if of.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "It builds and its valid files are read. But these cases tell of a loss, and their `.records` are just what the reader gave back, so nothing is reported. \
+         `.records` lists what the file says, and not what this code makes of it. Write there what a right reader gives back, with each value. \
+         Where nothing is lost after all, correct `about`.",
+    );
+    for input in of.iter().take(12) {
+        out.push_str(&format!("\n{}: {}", input.name, crate::agent::markdown::clip(&input.about, 400)));
+    }
+    Some(out)
+}
+
+/// Build a target and read its files once, for the one who wrote it. `Err` when it could not be found out
+/// whether it works.
+pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &AtomicBool, tell: &mut dyn FnMut(&str)) -> Result<Tried, Refused> {
     let (log, state) = (target.state.join("build.log"), target.state.clone());
     let _ = std::fs::remove_file(&log);
     let mut run = begin(&target, options);
@@ -757,7 +825,7 @@ pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &Atomi
         Ok(bench) => bench,
         Err(why) if cancel.load(Ordering::Relaxed) => return Err(why),
         // Without a log nothing was built, and another harness does not help.
-        Err(why) => return if log.is_file() { Ok(Some(format!("{why}\n\n{}", text_at(&log)))) } else { Err(why) },
+        Err(why) => return if log.is_file() { Ok(Tried { wrong: Some(format!("{why}\n\n{}", text_at(&log))), doubts: None }) } else { Err(why) },
     };
     tell("reading its files");
     let folder = state.join("try");
@@ -769,7 +837,7 @@ pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &Atomi
         wrong.extend(case.failed.as_ref().map(|why| format!("The valid file {} fails: {why}", case.name)));
     }
     wrong.extend(run.notes.iter().filter(|n| n.contains(REFUSED) || n.contains(OTHER_FORM)).cloned());
-    Ok((!wrong.is_empty()).then(|| wrong.join("\n")))
+    Ok(Tried { wrong: (!wrong.is_empty()).then(|| wrong.join("\n")), doubts: expected_losses(&bench.cases, &run.cases) })
 }
 
 const REFUSED: &str = "said to be valid and the reader refuses";
@@ -786,7 +854,7 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
         return Err("there is no file to start from. Put valid ones into seeds/ of the target".into());
     }
     let out = bench.out("check")?;
-    let files: Vec<String> = all.iter().map(|i| bench.inside(&i.path)).collect();
+    let files: Vec<(String, String)> = all.iter().map(|i| (bench.inside(&i.path), i.given.clone())).collect();
     let mut ended: BTreeMap<u64, Ran> = BTreeMap::new();
     let step = bench.each(&files, 1, bench.limits.input_ms, 0, &out, cancel, &mut |ran| {
         ended.insert(ran.number, ran.clone());
@@ -844,7 +912,7 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
             let output = text_at(&out.join(format!("{}.output", ran.kept)));
             let origin = if bench.cases.iter().any(|c| c.name == input.name) { "the case" } else { "the file" };
             let bytes = store::read_back(&input.path, MOST_INPUT)?;
-            let mut made = Candidate::new(folder, &bytes, &format!("{origin} {}: {}", input.name, input.about), ran, &output)?;
+            let mut made = Candidate::new(folder, &bytes, &format!("{origin} {}: {}", input.name, input.about), ran, &output)?.named(&input.given);
             if ran.kind.is_none() {
                 made.lose(missing, input.records.clone());
                 let name = format!("lost_result|{}", input.name);
@@ -915,7 +983,7 @@ fn mutate(
     tell(run, "trying changed inputs");
     let out = bench.out("mutate")?;
     let mut plan = bench.plan("mutate");
-    plan.all("base", bench.seeds.iter().map(|s| bench.inside(&s.path)));
+    bench.bases(&mut plan);
     plan.set("seed", run.seed).set("from", run.next).set("seconds", left).set("usual_kb", run.usual_kb);
     let (before, spent) = (run.executions, run.seconds);
     let start = Instant::now();
@@ -935,7 +1003,10 @@ fn mutate(
             }
             let origin = format!("changed input {} of seed {}", ran.number, run_now.seed);
             match bytes.and_then(|b| Candidate::new(folder, &b, &origin, &ran, &output)) {
-                Ok(candidate) => candidates.push(candidate),
+                Ok(candidate) => {
+                    let base = chennai_fuzz::mutate::base_of(bench.seeds.len(), run_now.seed, ran.number);
+                    candidates.push(candidate.named(bench.seeds.get(base).map_or("", |s| &s.given)));
+                }
                 Err(why) => wrong = Some(why),
             }
         }
@@ -1000,7 +1071,8 @@ fn native(
     for (number, seed) in bench.seeds.iter().enumerate() {
         let bytes = store::read_back(&seed.path, MOST_INPUT)?;
         let bytes = if go { go_corpus(&bytes, &spec.input) } else { bytes };
-        write(&out.join("corpus").join(format!("s{number}")), bytes)?;
+        let name = if node && !seed.given.is_empty() { format!("s{number}~{}", seed.given) } else { format!("s{number}") };
+        write(&out.join("corpus").join(name), bytes)?;
     }
     std::fs::create_dir_all(out.join("failed")).map_err(|e| e.to_string())?;
     let script = if go {
@@ -1020,9 +1092,9 @@ fn native(
         let driver = templates::node(bench.limits.memory_mb).join(" ");
         format!(
             "end=$(($(date +%s) + {left}))\nround=0\nexport CHENNAI_INPUT_MS={} CHENNAI_ENDING='{ending}'\n\
-             while [ $round -lt 60 ] && [ $(date +%s) -lt $end ]; do\n  round=$((round+1))\n  rm -f '/tmp/input{ending}'\n  \
+             while [ $round -lt 60 ] && [ $(date +%s) -lt $end ]; do\n  round=$((round+1))\n  rm -rf /tmp/input\n  \
              {driver} '{}' --search /out/corpus /out/failed $((end - $(date +%s))) $(({} + round)) 2>&1 && break\n  \
-             if [ -f '/tmp/input{ending}' ]; then cp '/tmp/input{ending}' \"/out/failed/h$round\"; fi\ndone\n",
+             for f in /tmp/input/*; do if [ -f \"$f\" ]; then cp \"$f\" \"/out/failed/h$round~$(basename \"$f\")\"; fi; done\ndone\n",
             bench.limits.input_ms,
             templates::javascript_harness(spec),
             run.seed & 0x7fff_ffff,
@@ -1089,7 +1161,7 @@ fn native(
         if let Some(bytes) = bytes {
             // What it is comes out when it is judged.
             let unknown = Ran { kept: String::new(), ..Ran::default() };
-            candidates.push(Candidate::new(folder, &bytes, &format!("{} of {}", "an input", run.native.as_ref().map_or("", |n| &n.name)), &unknown, "")?);
+            candidates.push(Candidate::new(folder, &bytes, &format!("{} of {}", "an input", run.native.as_ref().map_or("", |n| &n.name)), &unknown, "")?.named(&if node { seen_name(&name) } else { String::new() }));
         }
     }
     Ok(())
@@ -1135,5 +1207,58 @@ mod tests {
         assert_eq!(other_form(&missing, "ok\n"), None);
         assert_eq!(other_form(&[], json), None);
         assert!(some_read(&expected, "record gem 1.2.3\nok\n"));
+    }
+
+    #[test]
+    fn a_reader_gets_the_name_of_its_file() {
+        for (name, seen) in [
+            ("meson.build", "meson.build"),
+            ("sample-9-Gemfile.lock", "Gemfile.lock"),
+            ("sample-x.json", "sample-x.json"),
+            ("blank-line~meson.build", "meson.build"),
+            ("h3~package-lock.json", "package-lock.json"),
+            ("a~..", ""),
+            ("a~", ""),
+            ("a b", ""),
+            ("a~b/c", ""),
+            ("", ""),
+        ] {
+            assert_eq!(seen_name(name), seen, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_record_may_repeat_the_word_of_the_harness() {
+        let whole = vec!["record gem 1.2.3".to_string(), "record gem 1.2.3".to_string()];
+        assert_eq!(lost(Some(&whole), "record gem 1.2.3\nrecord gem 1.2.3\nok\n"), Vec::<String>::new());
+        assert_eq!(lost(Some(&whole), "record gem 1.2.3\nok\n").len(), 1);
+        assert!(some_read(&whole, "record gem 1.2.3\nok\n"));
+        // A record can begin with the word itself.
+        assert!(lost(Some(&vec!["record label".into()]), "record record label\nok\n").is_empty());
+    }
+
+    #[test]
+    fn a_case_that_expects_the_loss_it_tells_of_is_asked_about() {
+        let case = |name: &str, about: &str, records: Option<Vec<String>>| Input {
+            about: about.into(),
+            name: name.into(),
+            control: false,
+            path: PathBuf::new(),
+            records,
+            signature: None,
+            given: String::new(),
+        };
+        let tried = |name: &str, failed: Option<String>| Case { name: name.into(), about: String::new(), control: false, failed };
+        let some = || Some(vec!["a".to_string()]);
+        let inputs = [
+            case("blank", "the gems after it are dropped without an error", some()),
+            case("caps", "the version is lost", some()),
+            case("plain", "a long name", some()),
+            case("bare", "the rest is dropped", None),
+        ];
+        let all = [tried("blank", None), tried("caps", Some("1 records are missing".into())), tried("plain", None), tried("bare", None)];
+        let said = expected_losses(&inputs, &all).unwrap();
+        assert!(said.contains("blank: ") && !said.contains("caps: ") && !said.contains("plain: ") && !said.contains("bare: "), "{said}");
+        assert_eq!(expected_losses(&inputs[1..], &all), None);
     }
 }

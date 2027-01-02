@@ -1,7 +1,7 @@
 //! The plan of a run, and the running of the program.
 
 use chennai_fuzz::failure::{self, Ended, Failure, Kind};
-use chennai_fuzz::mutate::{Base, mutate};
+use chennai_fuzz::mutate::{Base, base_of, mutate};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Read, Write};
@@ -39,6 +39,9 @@ struct Plan {
     out: PathBuf,
     bases: Vec<PathBuf>,
     files: Vec<PathBuf>,
+    /// The names under which the program gets what comes of `bases` and `files`, where they have one.
+    base_names: BTreeMap<usize, String>,
+    file_names: BTreeMap<usize, String>,
     times: u32,
     seed: u64,
     from: u64,
@@ -90,6 +93,10 @@ fn put(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     unreachable!()
 }
 
+fn is_name(text: &str) -> bool {
+    !matches!(text, "" | "." | "..") && !text.contains(['/', '\0'])
+}
+
 fn say(parts: &[&str]) {
     let line: Vec<String> = parts.iter().map(|p| escaped(p)).collect();
     let mut out = std::io::stdout().lock();
@@ -117,6 +124,10 @@ fn read_plan(path: &str) -> Result<Plan, String> {
             "out" => plan.out = value.into(),
             "base" => plan.bases.push(value.into()),
             "file" => plan.files.push(value.into()),
+            // Each follows the line that it belongs to.
+            "base_name" if is_name(value) => drop(plan.base_names.insert(plan.bases.len().wrapping_sub(1), value.into())),
+            "file_name" if is_name(value) => drop(plan.file_names.insert(plan.files.len().wrapping_sub(1), value.into())),
+            "base_name" | "file_name" => return Err("the plan has a name that is a path".into()),
             "times" => plan.times = number()? as u32,
             "seed" => plan.seed = number()?,
             "from" => plan.from = number()?,
@@ -402,9 +413,17 @@ impl Plan {
         Duration::from_millis(self.input_ms + self.start_ms)
     }
 
-    /// Put `bytes` where the program finds them, as input `name`.
-    fn place(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-        let path = self.inputs.join(format!("{name}{}", self.ending));
+    /// Put `bytes` where the program finds them, as input `number`. Many a reader goes by the name of its
+    /// file, so one that has a name keeps it, in a folder of its own.
+    fn place(&self, number: &str, name: Option<&String>, bytes: &[u8]) -> Result<PathBuf, String> {
+        let path = match name.filter(|n| !self.go && n.ends_with(&self.ending)) {
+            Some(name) => {
+                let folder = self.inputs.join(number);
+                fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+                folder.join(name)
+            }
+            None => self.inputs.join(format!("{number}{}", self.ending)),
+        };
         let written = if self.go && !self.go_type.is_empty() { put(&path, go_corpus(bytes, &self.go_type)) } else { put(&path, bytes) };
         written.map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
@@ -412,14 +431,15 @@ impl Plan {
 
     fn clear(&self) {
         for entry in fs::read_dir(&self.inputs).into_iter().flatten().flatten() {
-            let _ = fs::remove_file(entry.path());
+            let path = entry.path();
+            let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
         }
     }
 
     /// Run one input by itself and say whether it fails.
-    fn one(&self, bytes: &[u8]) -> Result<(Ran, Option<Failure>), String> {
+    fn one(&self, name: Option<&String>, bytes: &[u8]) -> Result<(Ran, Option<Failure>), String> {
         self.clear();
-        let file = self.place("i-0", bytes)?;
+        let file = self.place("i-0", name, bytes)?;
         let files = [file];
         let ran = run(self, &self.command, &files, self.limit())?;
         let mut failure = self.judge(&ran, bytes.len() as u64);
@@ -470,7 +490,7 @@ fn each(plan: &Plan) -> Result<(), String> {
     for (number, file) in plan.files.iter().enumerate() {
         let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         for time in 0..plan.times {
-            let (ran, failure) = plan.one(&bytes)?;
+            let (ran, failure) = plan.one(plan.file_names.get(&number), &bytes)?;
             let kept = format!("{number}-{time}");
             if plan.keep_stdout {
                 put(&plan.out.join(format!("{kept}.stdout")), &ran.stdout).map_err(|e| format!("{kept}: {e}"))?;
@@ -527,6 +547,7 @@ fn many(plan: &Plan) -> Result<(), String> {
         return Err("there is no valid input to start from".into());
     }
     let mut quick = plan.clone();
+    let name_of = |number: u64| plan.base_names.get(&base_of(bases.len(), plan.seed, number));
     let start = Instant::now();
     let mut said = Instant::now();
     let mut known: HashMap<String, usize> = HashMap::new();
@@ -552,7 +573,7 @@ fn many(plan: &Plan) -> Result<(), String> {
         let files = inputs
             .iter()
             .enumerate()
-            .map(|(n, bytes)| plan.place(&format!("i-{n:03}"), bytes))
+            .map(|(n, bytes)| plan.place(&format!("i-{n:03}"), name_of(number + n as u64), bytes))
             .collect::<Result<Vec<_>, _>>()?;
         let largest = inputs.iter().map(Vec::len).max().unwrap_or(0) as u64;
         // Where one hang is known, waiting as long for each further one would take most of the time.
@@ -586,7 +607,7 @@ fn many(plan: &Plan) -> Result<(), String> {
                         break;
                     }
                     let bytes = &inputs[n];
-                    let (ran, failure) = plan.one(bytes)?;
+                    let (ran, failure) = plan.one(name_of(number + n as u64), bytes)?;
                     let Some(failure) = failure else { continue };
                     found = true;
                     *counts.entry(failure.kind.name()).or_default() += 1;
@@ -636,7 +657,7 @@ fn minimize(plan: &Plan) -> Result<(), String> {
     let mut tried = 0;
     let mut fails = |bytes: &[u8]| -> Result<bool, String> {
         tried += 1;
-        let (_, failure) = plan.one(bytes)?;
+        let (_, failure) = plan.one(plan.file_names.get(&0), bytes)?;
         Ok(failure.is_some_and(|f| failure::same(&plan.signature(&f), &plan.signature)))
     };
     if !fails(&best)? {
@@ -681,7 +702,7 @@ fn minimize(plan: &Plan) -> Result<(), String> {
     }
     let out = plan.out.join("minimized");
     put(&out, &best).map_err(|e| format!("{}: {e}", out.display()))?;
-    let (ran, failure) = plan.one(&best)?;
+    let (ran, failure) = plan.one(plan.file_names.get(&0), &best)?;
     put(&plan.out.join("minimized.output"), &ran.output).map_err(|e| e.to_string())?;
     tell("found", &tried.to_string(), plan, &ran, failure.as_ref(), "minimized");
     say(&["end", if Instant::now() < end { "done" } else { "time" }]);
