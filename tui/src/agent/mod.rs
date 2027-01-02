@@ -1138,7 +1138,42 @@ pub(crate) fn call_arguments(text: &str) -> Value {
     if text.trim().is_empty() {
         return json!({});
     }
-    serde_json::from_str(text).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: format!("{e}, after {} characters", text.len()) }))
+    serde_json::from_str(text).or_else(|e| serde_json::from_str(&escaped(text)).map_err(|_| e)).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: format!("{e}, after {} characters", text.len()) }))
+}
+
+/// Arguments with the escapes that a model forgets when it writes code into a string: a backslash that
+/// begins no escape of JSON stands for itself, as does a line end or a tab.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut inside = false;
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            '"' => inside = !inside,
+            '\\' if inside => {
+                let after = rest.as_str();
+                let code = || after.as_bytes().get(1..5).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+                match after.chars().next() {
+                    Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't') => {}
+                    Some('u') if code() => {}
+                    _ => {
+                        out.push_str("\\\\");
+                        continue;
+                    }
+                }
+                out.push(c);
+                out.extend(rest.next());
+                continue;
+            }
+            c if inside && c < ' ' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// What the model is told of such a call.
@@ -2376,6 +2411,9 @@ mod tests {
     fn a_call_that_was_cut_off_is_named_as_such() {
         assert_eq!(call_arguments(" "), json!({}));
         assert_eq!(call_arguments(r#"{"a":1}"#), json!({"a": 1}));
+        // Code with escapes of its own that were not escaped again, and a line end as it is.
+        assert_eq!(call_arguments("{\"a\":\"x\\x00 \\d \\u{1} \\u0041 \\n \\\\ \\\" \n\"}"), json!({"a": "x\\x00 \\d \\u{1} A \n \\ \" \n"}));
+        assert!(invalid_arguments(&call_arguments(r#"{"a":"\"#)).is_some());
         assert!(invalid_arguments(&json!({})).is_none());
         let why = invalid_arguments(&call_arguments(r#"{"files":[{"path":"harness/ma"#)).unwrap();
         assert!(why.contains(" characters") && why.contains("Send the call again"), "{why}");

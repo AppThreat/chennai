@@ -86,14 +86,19 @@ static JAVASCRIPT: LazyLock<Regex> = LazyLock::new(|| {
 
 const MOST_FILE: u64 = 2 << 20;
 
+/// A folder of tools, such as a cache with the code of others. Git says so for its own projects only.
+fn is_hidden(part: &str) -> bool {
+    part.starts_with('.') && !matches!(part, ".chennai" | ".clusterfuzzlite")
+}
+
 /// Code that no person gives input to, or that is somebody else's.
 fn is_left_out(file: &str) -> bool {
     let parts: Vec<&str> = file.split('/').collect();
     parts.iter().any(|p| {
-        matches!(
+        p.starts_with('.') || matches!(
             *p,
             "vendor" | "third_party" | "node_modules" | "testdata" | "examples" | "example" | "benches" | "tests"
-                | "test" | "mocks" | "__tests__" | "__mocks__" | "fixtures" | ".chennai"
+                | "test" | "mocks" | "__tests__" | "__mocks__" | "fixtures"
         )
     }) || [".test.", ".spec.", ".poku.", ".min.", ".d.", ".config."].iter().any(|m| parts.last().is_some_and(|p| p.contains(m)))
 }
@@ -101,7 +106,8 @@ fn is_left_out(file: &str) -> bool {
 /// The functions of a file that read input.
 fn functions(source: &Source<'_>) -> Vec<Target> {
     let (file, text) = (source.file, source.text);
-    if is_left_out(file) || file.ends_with("_test.go") {
+    let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs"].iter().any(|e| file.ends_with(e));
+    if is_left_out(file) || of_tests {
         return Vec::new();
     }
     let line = |at: usize| Some(text[..at].matches('\n').count() as u32 + 1);
@@ -401,7 +407,7 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
         let source = Source { file: &file, text: &text };
         if !file.starts_with(".chennai/") {
             // What lies in the folders of test data or of others is their test and not one of the project.
-            let of_others = file.split('/').any(|p| matches!(p, "testdata" | "vendor" | "third_party" | "node_modules"));
+            let of_others = file.split('/').any(|p| is_hidden(p) || matches!(p, "testdata" | "vendor" | "third_party" | "node_modules"));
             all.extend(existing::find(&source).into_iter().filter(|_| !of_others));
         }
         all.extend(functions(&source));
@@ -482,6 +488,7 @@ mod tests {
         let rust = "pub fn parse(data: &[u8]) -> u8 {\n}\nimpl<'a> Reader<'a> {\n    pub fn from_bytes(b: &'a [u8]) -> Self {\n    }\n}\n\
                     fn hidden(b: &[u8]) {}\npub fn load_all(p: &Path) {\n}\n";
         assert_eq!(of("src/lib.rs", rust)[0], pair("parse", "bytes"));
+        assert!(of("src/parse_tests.rs", rust).is_empty());
         assert!(of("src/lib.rs", rust).contains(&pair("load_all", "path")));
         let c = "int parse_header(const uint8_t *data, size_t size)\n{\n  memcpy(a, data, size);\n}\nstatic int x(const char *d, int n) {\n}\n\
                  int main(int argc, char **argv) {\n}\nvoid load(const char *path) {\n}\n";
@@ -494,6 +501,23 @@ mod tests {
             [pair("parseLock", "string"), pair("readPlist", "path"), pair("decode", "bytes"), pair("parseIt", "string")]
         );
         assert!(of("lib/a.test.js", js).is_empty());
+    }
+
+    #[test]
+    fn hidden_folders_hold_no_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["src", ".cache/other/src", ".cache/other/fuzz/fuzz_targets", "fuzz/fuzz_targets"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let put = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+        put("src/lib.rs", "pub fn parse(data: &[u8]) -> u8 {\n}\n");
+        put(".cache/other/src/lib.rs", "pub fn parse_other(data: &[u8]) -> u8 {\n}\n");
+        put(".cache/other/fuzz/fuzz_targets/other.rs", "fuzz_target!(|data: &[u8]| {});");
+        put("fuzz/fuzz_targets/own.rs", "fuzz_target!(|data: &[u8]| {});");
+        let found = find(dir.path(), &Reach::default(), None).unwrap();
+        let mut names: Vec<&str> = found.iter().map(|t| t.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["own", "parse"]);
     }
 
     #[test]
