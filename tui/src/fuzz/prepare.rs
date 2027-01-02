@@ -282,7 +282,7 @@ fn copied(project: &Path, source: &str, files: &Files) -> Option<(String, usize)
 }
 
 /// Text of the project, which cannot end its own quotation.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let tag = fence::PROJECT_TEXT;
     format!("<{tag}>\n{}\n</{tag}>", fence::inside(tag, &crate::agent::redact::redact_secrets(text)))
 }

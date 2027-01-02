@@ -641,7 +641,7 @@ fn is_called_by_its_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(is_name) && !name.starts_with("__") && !matches!(name, "constructor" | "anonymous")
 }
 
-fn has_word(line: &str, word: &str) -> bool {
+pub(crate) fn has_word(line: &str, word: &str) -> bool {
     !word.is_empty()
         && line
             .match_indices(word)

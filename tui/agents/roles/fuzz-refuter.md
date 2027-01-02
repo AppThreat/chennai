@@ -14,7 +14,7 @@ Look for a reason against the result:
 - `authorized`: whoever can send it may already do everything that the failure gives them.
 - `sanitized`: a check on the way refuses this input, or a limit stops it, before it gets to the line that fails.
 - `intended`: it is what the project says it does, and nobody is misled by it. An entry that is left out with a warning, or an error that ends a program which has only this one input to read, can be that. Silence about a lost record is not.
-- `dead_code`: nothing calls or offers the code.
+- `dead_code`: nothing calls or offers the code. Before anything else look who calls the function. You are given the lines that name it, and a function that no line names is reached by nobody, however bad the failure is.
 - `test_code`: the code runs only in tests or examples.
 
 Judge by the attacker who is described, and by no other. What an outsider cannot do can be easy for someone with an account or with the right to change files, and the other way round.

@@ -7,7 +7,7 @@
 
 use super::advisory::Exposure;
 use super::ask::{Question, ask};
-use super::{Found, Run, Verdict, advisory, known, store};
+use super::{Found, Run, Verdict, advisory, known, named, store};
 use crate::agent::finding::Location;
 use crate::agent::markdown::{clip, visible};
 use crate::agent::record::{self, GroundCheck, RefutationGround};
@@ -151,6 +151,15 @@ impl Review {
         if verdict == record::Verdict::Refuted && citations.is_empty() {
             return Err("a refutation needs in 'citations' the file and line of the code that shows it".into());
         }
+        // A place inside of a function that nothing calls shows no way for anyone to get there.
+        let offered = citations.iter().any(|c| c.file != run.file);
+        if verdict == record::Verdict::Upheld && !offered && named::is_inside_of_it(project, run, &entry) && named::places(project, run).is_some_and(|p| p.is_empty()) {
+            return Err(format!(
+                "'entry' is inside of {0} itself, and outside of its tests no other line of the project names {0}. Look who calls or registers it, and give that place. When \
+                 it is offered to users of a library, cite the manifest or the document that says so. When neither is there, the result is refuted as dead_code",
+                visible(&run.function)
+            ));
+        }
         let says_no_way = matches!(ground, Some(RefutationGround::TrustedInput | RefutationGround::DeadCode));
         let reach = known::known_reach(project);
         let against = known::of(&reach, &run.file, &run.function).filter(|_| says_no_way).map(|k| format!("the analysis says of the function: {}", k.how));
@@ -232,6 +241,10 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, run: &Run, found: &Found, tokens
         ));
     }
     objective.push_str(&advisory::shown_to_model(project, run, found, &reach));
+    let named = named::told(project, run);
+    if !named.is_empty() {
+        objective.push_str(&format!("\nWho names the function:\n{}\n", super::prepare::quoted(&named)));
+    }
     let question = Question { name: "fuzz-refuter", role: ROLE, objective: &objective, tokens, tool: tool() };
     ask(ctx, &reach, question, tell, &|input| Review::of(project, run, found, input))
 }
@@ -380,6 +393,25 @@ mod tests {
         for wrong in [json!({"citations": []}), json!({"citations": [{"file": "src/reader.py", "line": 40}]}), json!({"ground": "duplicate"}), json!({"ground": ""})] {
             assert!(refutes(wrong.clone()).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_function_that_nothing_calls_is_no_way_in() {
+        let (dir, mut run) = open_result();
+        (run.file, run.function, run.line) = ("src/lonely.py".into(), "read_lonely".into(), Some(1));
+        std::fs::write(dir.path().join("src/lonely.py"), "def read_lonely(path):\n    return open(path).read()\n").unwrap();
+        let of = |extra: Value| {
+            let mut all = upheld();
+            all["entry"] = "src/lonely.py:2".into();
+            all.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Review::of(dir.path(), &run, &run.results[0], &all)
+        };
+        let said = of(json!({})).unwrap_err();
+        assert!(said.contains("no other line of the project names read_lonely") && said.contains("dead_code"), "{said}");
+        // A library offers it, and the answer shows where.
+        assert!(of(json!({"citations": [{"file": "src/reader.py", "line": 1}]})).is_ok());
+        std::fs::write(dir.path().join("src/main.py"), "from lonely import read_lonely\nread_lonely(1)\n").unwrap();
+        assert!(of(json!({})).is_ok());
     }
 
     #[test]

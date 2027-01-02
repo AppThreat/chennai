@@ -775,6 +775,7 @@ pub(crate) fn is_test(file: &str) -> bool {
         || stem.ends_with("_test")
         || name.contains(".test.")
         || name.contains(".spec.")
+        || name.contains(".poku.")
         || (name.ends_with("Test.java") || name.ends_with("Tests.cs") || name.ends_with("Test.kt"))
 }
 

@@ -500,8 +500,15 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
     }
     let layers = super::layers::find(&texts);
     let hunt = super::hunt::kept(project);
+    let bare = |t: &Target| t.function.rsplit(['.', ':']).next().unwrap_or_default().to_string();
+    // A part of the files says nothing of who calls a function from the others.
+    let alone = if only.is_none() { super::named::once(&texts, &all.iter().map(bare).collect()) } else { BTreeSet::new() };
     for target in &mut all {
-        let bare = target.function.rsplit(['.', ':']).next().unwrap_or_default().to_string();
+        let bare = bare(target);
+        if target.existing.is_empty() && alone.contains(&bare) && known::of(reach, &target.file, &target.function).is_none() {
+            target.score = target.score.saturating_sub(4);
+            target.why.push("no other line of the project names it, so only something that registers it or users of a library get there".into());
+        }
         if let Some(deep) = layers.get(&(target.file.clone(), bare)).filter(|_| target.existing.is_empty()) {
             target.score += 4;
             target.why.push(format!("it gets to {deep}, which calls itself for each thing that a name refers to and remembers none, so layers that refer to each other several times can multiply the work"));
