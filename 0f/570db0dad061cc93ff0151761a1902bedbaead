@@ -1,0 +1,25 @@
+tui/src/agent/loop_tests.rs
+  s_82116b7ae85d2f::t_7b20868d1028d8 521-556
+  s_82116b7ae85d2f::t_5536563a5adab5 520
+tui/src/agent/mod.rs
+  s_82116b7ae85d2f::t_658576191fc6de 1563-1564,1640,1739-1752
+  s_82116b7ae85d2f::t_38ebe460dbb669 1753-1754
+tui/src/agent/review.rs
+  s_82116b7ae85d2f::t_7b20868d1028d8 1066-1068
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f570db0dad061cc93ff0151761a1902bedbaead",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
