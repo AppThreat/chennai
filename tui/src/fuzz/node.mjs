@@ -81,7 +81,10 @@ class Seen extends Error {
 function watch() {
   let seen = null;
   const note = (what) => {
-    seen ??= new Seen(what);
+    const found = new Seen(what);
+    // What a harness does itself, such as laying out the files of an input, is not done by the project.
+    const caller = found.stack.split("\n").find((l) => l.includes("file:///") && !l.includes(import.meta.url));
+    if (!caller?.includes("file:///work/target/")) seen ??= found;
   };
   const before = (module, names, look) => {
     for (const name of names) {
@@ -124,8 +127,9 @@ function watch() {
   };
   const reads = ["open", "openSync", "readFile", "readFileSync", "readdir", "readdirSync", "createReadStream", "cp", "cpSync", "copyFile", "copyFileSync"];
   const writes = ["writeFile", "writeFileSync", "appendFile", "appendFileSync", "mkdir", "mkdirSync", "rm", "rmSync", "unlink", "unlinkSync", "createWriteStream", "symlink", "symlinkSync"];
-  const look = (what) => (_name, args) => {
-    const path = args.slice(0, 2).find((a) => (typeof a === "string" || a instanceof URL) && outside(a));
+  const look = (what) => (name, args) => {
+    // What is written is no path.
+    const path = args.slice(0, /^(cp|copyFile|symlink)/.test(name) ? 2 : 1).find((a) => (typeof a === "string" || a instanceof URL) && outside(a));
     if (path) note(`the input gets a file outside of the project ${what}: ${short(path)}`);
   };
   for (const module of [fs, fs.promises]) {

@@ -383,6 +383,34 @@ fn a_reader_gets_the_name_of_its_file() {
     assert!(said(&again).contains("It fails in 1 of 1"), "{}", said(&again));
 }
 
+/// A harness may lay out files with what is in the input. Only what the project does with them counts.
+#[test]
+#[ignore = "needs a container engine with the image node"]
+fn what_a_harness_writes_itself_is_no_defect() {
+    let confirmed = |writes: &str| {
+        let project = tempfile::tempdir().unwrap();
+        let at = |name: &str| project.path().join(name);
+        write(at("package.json"), "{\"name\": \"by-path\", \"version\": \"1.0.0\", \"type\": \"module\"}\n");
+        write(at("lib/read.js"), &format!("import {{ writeFileSync }} from \"node:fs\";\nexport function read(text) {{\n  try {{ {writes} }} catch {{}}\n}}\n"));
+        let target = |name: &str| at(".chennai/fuzz/read").join(name);
+        write(
+            target("harness/harness.mjs"),
+            "import { mkdirSync, writeFileSync } from \"node:fs\";\nimport { read } from \"../../src/lib/read.js\";\n\
+             export function fuzz(data) {\n  const text = data.toString();\n  writeFileSync(\"/tmp/laid-out\", text);\n  \
+             try { mkdirSync(`/nowhere/${text}`); } catch {}\n  read(text);\n  console.log(\"ok\");\n}\n",
+        );
+        write(target("seeds/one"), "/tmp/fine\n");
+        write(target("cases/two"), "/srv/chennai-mark/two\n");
+        write(target("target.toml"), "name = \"read\"\nlanguage = \"javascript\"\nfile = \"lib/read.js\"\n");
+        let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "4", "--json"]);
+        (kinds(&json(&output)), said(&output))
+    };
+    let (found, text) = confirmed("writeFileSync(\"/tmp/copy\", text);");
+    assert!(found.is_empty(), "{found:?} {text}");
+    let (found, text) = confirmed("writeFileSync(text.trim(), \"x\");");
+    assert!(found.contains(&("check".into(), "confirmed".into())), "{found:?} {text}");
+}
+
 #[test]
 #[ignore = "needs a container engine with the image golang"]
 fn a_hostile_harness_gets_nowhere() {
