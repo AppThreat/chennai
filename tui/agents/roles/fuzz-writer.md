@@ -45,6 +45,7 @@ Look for these in the code, and write a file for each place where the code does 
 - a count or a length larger than the data, which makes the reader allocate or loop
 - a chain of pages, blocks or references that leads back to itself
 - names that refer to earlier names several times, such as base classes, aliases, includes, spreads or properties: twelve layers that each name the one before four times. The work multiplies with each layer, and a limit for the depth alone does not stop it
+- where something is unpacked, decompressed or repeated: a file below a megabyte whose result is larger than 64 MB, also with a declared size that is small, and many such entries of which each keeps to a limit. Let the harness unpack into a folder in `/tmp`, and remove it at the end
 - a value of the wrong type for its tag, and two lists that should have the same length and do not
 - a file that ends in the middle of a structure
 - one long string that thousands of records share, which is copied for each

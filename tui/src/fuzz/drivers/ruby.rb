@@ -34,6 +34,16 @@ module Chennai
     own.first(40).map { |l| [l.label.to_s.sub(/\A(?:block|rescue|ensure)(?: \(\d+ levels\))? in /, ""), l.absolute_path || l.path, l.lineno] }
   end
 
+  # The write that went past a limit of the container, also where the reader made another error of it.
+  def full_disk(error)
+    8.times do
+      return error if error.nil? || error.is_a?(Errno::EFBIG) || error.is_a?(Errno::ENOSPC)
+
+      error = error.cause
+    end
+    nil
+  end
+
   def defect?(error)
     return true if error.is_a?(CheckFailed)
     return false if error.is_a?(KeyError) || error.is_a?(StopIteration) || DEFECTS.none? { |kind| error.is_a?(kind) }
@@ -160,7 +170,9 @@ module Chennai
     rescue SignalException
       raise
     rescue Exception => e # rubocop:disable Lint/RescueException
-      if defect?(e)
+      if (full = full_disk(e))
+        found = full
+      elsif defect?(e)
         found = e
       elsif tells
         say("refused: #{e.class}: #{e.message.to_s.scrub[0, 300]}")

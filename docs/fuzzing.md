@@ -1,6 +1,6 @@
 # Fuzzing
 
-`chennai fuzz` runs code of a project on many damaged inputs and reports what fails: crashes, panics, memory errors, endless loops, memory out of proportion and records that get lost. It is meant for code that reads files, packets or other input from outside. [Lesson 9](lessons/fuzz-a-reader.md) does it once on a small sample.
+`chennai fuzz` runs code of a project on many damaged inputs and reports what fails: crashes, panics, memory errors, endless loops, memory out of proportion, writes without a limit and records that get lost. It is meant for code that reads files, packets or other input from outside. [Lesson 9](lessons/fuzz-a-reader.md) does it once on a small sample.
 
 A scan reads code. Fuzzing executes it, so it is off until you allow it with `--allow-fuzz`, each time. No file of the project, setting, environment variable or agent can allow it for you.
 
@@ -159,7 +159,7 @@ Ctrl-C, `pause` and a crash of the machine leave a run that `resume` continues.
 
 The container has 2 processors and 256 processes. A build may use 6144 MB of memory. Builds are in the cache folder and not in the project, where a scan would read them as more code. A run does not start, or ends, when less than 5 GB of disk is free. Building and judging come on top of `--time`.
 
-Memory is reported when one input takes more than 256 MB and more than a thousand times its own size.
+Memory is reported when one input takes more than 256 MB and more than a thousand times its own size. Writes are reported when one input makes the program write a file of more than 64 MB, or fill the space that the container has, as an archive can that unpacks to far more than it holds.
 
 ## The container
 

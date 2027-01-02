@@ -44,6 +44,7 @@ pub fn remediation(found: &Found) -> String {
         "check" if found.cwe == "CWE-22" => "Resolve the path and refuse it when it is outside of its folder.",
         "check" if found.cwe == "CWE-918" => "Ask only hosts that are on a list.",
         "check" => "Make the code keep what the harness checks, or correct the harness where it expects too much.",
+        "writes" => "Count the bytes while they are written, and stop with an error at a limit for each file and for all of them together. A size that the input declares is no limit.",
         "memory" => "Check a count or a length against the bytes that are left before memory is reserved for it.",
         "lost_result" => "Return an error, or say that the result is incomplete, when a record cannot be read.",
         "difference" => "Decide which result is right, and refuse an input that is not clear.",

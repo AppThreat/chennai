@@ -288,7 +288,7 @@ fn run(plan: &Plan, command: &[String], files: &[PathBuf], limit: Duration) -> R
                 libc::setrlimit(what, &limit);
             };
             set(libc::RLIMIT_CORE, 0);
-            set(libc::RLIMIT_FSIZE, 64 << 20);
+            set(libc::RLIMIT_FSIZE, failure::MAX_FILE);
             // Several processors can be busy, so this only ends what the clock did not.
             set(libc::RLIMIT_CPU, seconds * 4);
             Ok(())
@@ -435,7 +435,10 @@ impl Plan {
         if failed.is_none() && self.memory_kb > 0 && more > most {
             return Some(memory(ran));
         }
-        failed
+        failed.map(|f| match f.kind {
+            Kind::Writes => Failure { summary: format!("{}, for an input of {input} bytes", f.summary), ..f },
+            _ => f,
+        })
     }
 
     fn signature(&self, failure: &Failure) -> String {

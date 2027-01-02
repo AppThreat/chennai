@@ -187,6 +187,14 @@ function isMade(error) {
   return new RegExp(`^(new\\s+)?${error.constructor.name}\\b`).test((sources.get(file)[line - 1] ?? "").slice(column - 1));
 }
 
+/** The write that went past a limit of the container, also where the reader made another error of it. */
+function fullDisk(error) {
+  for (let at = error, n = 0; at && n < 8; at = at.cause, n += 1) {
+    if (at.code === "EFBIG" || at.code === "ENOSPC") return at;
+  }
+  return null;
+}
+
 /** Whether an error is a defect, and not what a reader says about a damaged file. */
 function isDefect(error) {
   if (error instanceof Seen || error?.name === "CheckFailed") return true;
@@ -248,6 +256,8 @@ async function main() {
       if (typeof given?.then === "function") await given;
       if (fault) throw fault;
     } catch (error) {
+      const full = fullDisk(error);
+      if (full) return full;
       if (isDefect(error)) return error;
       if (tells) say(`refused: ${String(error?.message ?? error).slice(0, 300)}`);
     } finally {

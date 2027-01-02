@@ -389,6 +389,16 @@ fn repeat(
     Ok(candidates.iter().enumerate().map(|(n, c)| (c.clone(), runs.remove(&(n as u64)).unwrap_or_default())).collect())
 }
 
+/// Whether a reader unpacks what it gets, by the name of its input or its own.
+fn unpacks(input: &str, function: &str) -> bool {
+    const ENDINGS: [&str; 22] = [
+        "zip", "jar", "war", "ear", "aar", "apk", "whl", "egg", "nupkg", "vsix", "gz", "tgz", "bz2", "xz", "zst", "br", "tar", "7z", "rpm", "deb", "cab", "gem",
+    ];
+    let ending = input.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+    let function = function.to_lowercase();
+    ending.is_some_and(|e| ENDINGS.contains(&e.as_str())) || ["unzip", "extract", "inflate", "decompress", "unpack", "gunzip", "untar"].iter().any(|w| function.contains(w))
+}
+
 fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Found {
     let failed: Vec<&(Ran, String)> = runs.iter().filter(|(r, _)| r.kind.is_some()).collect();
     // The one that says most about where it was.
@@ -407,7 +417,7 @@ fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Foun
     found.kind = ran.kind.clone().unwrap_or_else(|| "crash".into());
     found.summary = visible(&ran.summary);
     if found.summary.is_empty() {
-        found.summary = "it failed once".into();
+        found.summary = "it failed in the fuzzer, and in none of the new processes".into();
     }
     if verdict == Verdict::NotRepeated && found.kind == "hang" {
         let slowest = runs.iter().map(|(r, _)| r.milliseconds).max().unwrap_or(0);
@@ -419,6 +429,9 @@ fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Foun
     found.id = id(&bench.target.spec.name, &found.signature);
     let kind = Kind::parse(&found.kind).unwrap_or(Kind::Crash);
     found.cwe = failure::Failure { kind, summary: found.summary.clone(), frames: Vec::new() }.cwe().into();
+    if kind == Kind::Writes && unpacks(&found.name, &bench.target.spec.function) {
+        found.cwe = "CWE-409".into();
+    }
     found.stack = stack(bench, output, ran);
     found.output = start_of(output);
     (found.milliseconds, found.memory_kb) = (ran.milliseconds, ran.kilobytes);

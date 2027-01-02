@@ -39,6 +39,7 @@ pub fn kind(kind: &str) -> &'static str {
         "sanitizer" => "sanitizer report",
         "hang" => "hang",
         "memory" => "memory out of proportion",
+        "writes" => "writes without a limit",
         "check" => "failed check",
         "lost_result" => "records lost without an error",
         "difference" => "different results",
@@ -63,6 +64,7 @@ pub fn effect(found: &Found) -> &'static str {
         },
         "sanitizer" | "crash" | "panic" => "The program ends, or the thread that reads the input does.",
         "hang" => "The program keeps a processor busy and does not come back.",
+        "writes" => "A small input makes the program write until the disk is full, for itself and for everything beside it.",
         "memory" => "A small input takes so much memory that the program, or others beside it, can be ended.",
         "lost_result" if found.accepted == Some(false) => {
             "The tool that owns the format does not accept such a file, by the word of the case, so it matters where someone damages files on purpose."
@@ -117,6 +119,7 @@ pub fn title(run: &Run, found: &Found) -> String {
         "sanitizer" => "Memory or arithmetic error",
         "hang" => "Hang",
         "memory" => "Memory out of proportion to the input",
+        "writes" => "Writes without a limit",
         "check" => "Failed check",
         "lost_result" => "Records lost without an error",
         "difference" => "Different results",

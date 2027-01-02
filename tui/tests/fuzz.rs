@@ -175,6 +175,49 @@ fn managed(name: &str) {
     has_none(name);
 }
 
+/// A few bytes that unpack to more than a disk has are no crash, whatever the language makes of the limit.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the images python and node"]
+fn a_reader_that_unpacks_without_a_limit_is_found() {
+    let python = (
+        "unpack.py",
+        "def unpack(text, to):\n    with open(to, \"wb\") as out:\n        for line in text.split(\"\\n\"):\n            count, _, what = line.partition(\" \")\n            \
+         if not count.isdecimal() or len(count) > 12:\n                raise ValueError(\"no count\")\n            left = int(count)\n            while left > 0:\n                \
+         left -= out.write(what[:1].encode() * min(left, 1 << 20)) or left\n",
+        "harness/harness.py",
+        "from unpack import unpack\n\ndef fuzz(data, path):\n    unpack(data.decode(\"ascii\"), \"/tmp/unpacked\")\n    print(\"ok\")\n",
+    );
+    let node = (
+        "unpack.mjs",
+        "import { openSync, writeSync, closeSync } from \"node:fs\";\nexport function unpack(text, to) {\n  const out = openSync(to, \"w\");\n  try {\n    for (const line of text.split(\"\\n\")) {\n      \
+         const [count, what] = line.split(\" \");\n      if (!/^[0-9]{1,12}$/.test(count) || !what) throw new Error(\"no count\");\n      \
+         for (let left = Number(count); left > 0; ) left -= writeSync(out, Buffer.alloc(Math.min(left, 1 << 20), what[0]));\n    }\n  } catch (error) {\n    \
+         throw new Error(\"cannot unpack\", { cause: error });\n  } finally {\n    closeSync(out);\n  }\n}\n",
+        "harness/harness.mjs",
+        "import { unpack } from \"../../src/unpack.mjs\";\nexport function fuzz(data) {\n  unpack(data.toString(\"latin1\"), \"/tmp/unpacked\");\n  console.log(\"ok\");\n}\n",
+    );
+    for (language, (file, code, harness, call)) in [("python", python), ("javascript", node)] {
+        let project = tempfile::tempdir().unwrap();
+        write(project.path().join(file), code);
+        let target = |name: &str| project.path().join(".chennai/fuzz/unpack").join(name);
+        write(target(harness), call);
+        write(target("seeds/two.txt"), "3 a\n2 b");
+        write(target("cases/many.txt"), "99999999999 a");
+        write(
+            target("target.toml"),
+            &format!("name = \"unpack\"\nlanguage = \"{language}\"\nfile = \"{file}\"\nfunction = \"unpack\"\n\n[[case]]\nfile = \"many.txt\"\nabout = \"a count beyond any disk\"\n"),
+        );
+        let output = fuzz(project.path(), &["run", "--allow-fuzz", "--time", "5", "--json"]);
+        let run = json(&output);
+        let all = run["results"].as_array().unwrap();
+        let found = all.iter().find(|r| r["verdict"] == "confirmed").unwrap_or_else(|| panic!("{language}: {run} {}", said(&output)));
+        assert_eq!((found["kind"].as_str(), found["cwe"].as_str()), (Some("writes"), Some("CWE-409")), "{found}");
+        assert!(found["summary"].as_str().unwrap().starts_with("wrote a file past the limit for its size, for an input of "), "{found}");
+        assert!(all.iter().all(|r| r["kind"] != "crash"), "{all:?}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "needs a container engine with the image python"]

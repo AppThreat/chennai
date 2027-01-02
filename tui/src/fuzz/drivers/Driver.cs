@@ -110,6 +110,17 @@ public static class Driver
     static string Stack(IEnumerable<StackFrame> frames) =>
         string.Join("\n", frames.Take(40).Select(f => $"    at {Name(f)} ({f.GetFileName()}:{f.GetFileLineNumber()})"));
 
+    /// The write that went past a limit of the container, also where the reader made another error of it.
+    static Exception? FullDisk(Exception? error)
+    {
+        // The number of the error of the system: EFBIG or ENOSPC.
+        while (error != null && !(error is IOException && error.HResult is 27 or 28))
+        {
+            error = error.InnerException;
+        }
+        return error;
+    }
+
     static bool IsDefect(Exception error)
     {
         var known = false;
@@ -135,7 +146,7 @@ public static class Driver
 
     static void Report(Exception error)
     {
-        var said = error is CheckFailed ? "CHECK FAILED: " + error.Message : error.GetType().FullName + ": " + error.Message;
+        var said = error is CheckFailed ? "CHECK FAILED: " + error.Message : error.GetType().FullName + ": " + (FullDisk(error) == error ? $"[Errno {error.HResult}] " : "") + error.Message;
         said = said.Split('\n')[0].TrimEnd('\r');
         Console.Error.WriteLine($"Uncaught {said[..Math.Min(400, said.Length)]}\n{Stack(Frames(error))}\n\nchennai driver");
     }
@@ -194,7 +205,11 @@ public static class Driver
                 Console.Error.WriteLine("the harness needs a package that is not there: " + cause.Message);
                 Environment.Exit(3);
             }
-            if (IsDefect(cause))
+            if (FullDisk(cause) is Exception full)
+            {
+                found = full;
+            }
+            else if (IsDefect(cause))
             {
                 found = cause;
             }

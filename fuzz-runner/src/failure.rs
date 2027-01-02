@@ -18,6 +18,8 @@ pub enum Kind {
     Sanitizer,
     Hang,
     Memory,
+    /// It wrote more to the disk than a program may here.
+    Writes,
     /// A condition that the harness checks did not hold.
     Check,
     /// Valid records are missing from a result that the program calls a success.
@@ -27,12 +29,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Crash,
         Kind::Panic,
         Kind::Sanitizer,
         Kind::Hang,
         Kind::Memory,
+        Kind::Writes,
         Kind::Check,
         Kind::LostResult,
         Kind::Difference,
@@ -45,6 +48,7 @@ impl Kind {
             Kind::Sanitizer => "sanitizer",
             Kind::Hang => "hang",
             Kind::Memory => "memory",
+            Kind::Writes => "writes",
             Kind::Check => "check",
             Kind::LostResult => "lost_result",
             Kind::Difference => "difference",
@@ -90,6 +94,23 @@ fn cut(text: &str) -> String {
     text.trim().chars().take(MAX_SUMMARY).collect()
 }
 
+/// The largest file that a program may write. None of the inputs comes near it.
+pub const MAX_FILE: u64 = 64 << 20;
+const LARGE_FILE: &str = "wrote a file past the limit for its size";
+const FULL_DISK: &str = "filled the space that it may write to";
+
+/// What a failed write says of the limits here. Most programs get an error and not the signal.
+fn limit_of_writes(summary: &str) -> Option<&'static str> {
+    let has = |words: &[&str]| words.iter().any(|w| summary.contains(w));
+    if has(&["EFBIG", "Errno 27]", "(os error 27)", "IOException: File too large"]) {
+        Some(LARGE_FILE)
+    } else if has(&["ENOSPC", "Errno 28]", "(os error 28)", "No space left on device", "no space left on device"]) {
+        Some(FULL_DISK)
+    } else {
+        None
+    }
+}
+
 fn signal_name(signal: i32) -> String {
     match signal {
         4 => "SIGILL".into(),
@@ -99,6 +120,7 @@ fn signal_name(signal: i32) -> String {
         8 => "SIGFPE".into(),
         9 => "SIGKILL".into(),
         11 => "SIGSEGV".into(),
+        24 => "SIGXCPU".into(),
         31 => "SIGSYS".into(),
         n => format!("signal {n}"),
     }
@@ -107,6 +129,15 @@ fn signal_name(signal: i32) -> String {
 /// How the run failed, or `None` when it did not. An error that the program reports with an exit status
 /// of its own is an answer and no failure.
 pub fn read(output: &str, ended: Ended) -> Option<Failure> {
+    let failure = first(output, ended)?;
+    // A check of the harness speaks of the result, so it stays one.
+    match limit_of_writes(&failure.summary).filter(|_| matches!(failure.kind, Kind::Panic | Kind::Crash)) {
+        Some(what) => Some(Failure { kind: Kind::Writes, summary: what.into(), frames: failure.frames }),
+        None => Some(failure),
+    }
+}
+
+fn first(output: &str, ended: Ended) -> Option<Failure> {
     let lines: Vec<&str> = output.lines().collect();
     let found = |kind, summary: &str, frames| Some(Failure { kind, summary: cut(summary), frames });
     for (at, line) in lines.iter().enumerate() {
@@ -218,6 +249,8 @@ pub fn read(output: &str, ended: Ended) -> Option<Failure> {
         return found(Kind::Check, what, frames.into_iter().collect());
     }
     match ended.signal.or_else(|| ended.exit.filter(|e| (129..=159).contains(e)).map(|e| e - 128)) {
+        // SIGXFSZ of Linux. Only a limit of the file size sends it, and the program did not cause the limit.
+        Some(25) => found(Kind::Writes, LARGE_FILE, Vec::new()),
         Some(9) => found(Kind::Memory, "the system ended the program, as it does when memory runs out", Vec::new()),
         // Asked to end, which is not a defect.
         Some(1 | 2 | 15) | None => None,
@@ -325,7 +358,8 @@ fn node_defect(line: &str) -> Option<&str> {
     let line = line.strip_prefix("Uncaught ").unwrap_or(line);
     let class = line.split([':', ' ']).next()?;
     let meant = !["TypeError", "RangeError", "ReferenceError", "EvalError", "InternalError", "AssertionError"].contains(&class);
-    (!meant && line.contains(": ")).then_some(line)
+    let full = line.starts_with("Error: EFBIG: ") || line.starts_with("Error: ENOSPC: ");
+    (full || !meant && line.contains(": ")).then_some(line)
 }
 
 /// Lines such as `    at parse (file:///work/src/a.js:3:9)` and `    at async file:///work/src/a.js:3:9`.
@@ -532,6 +566,7 @@ impl Failure {
             Kind::Check => return "CWE-20",
             Kind::Hang if has(&["regular expression"]) => return "CWE-1333",
             Kind::Hang => return "CWE-835",
+            Kind::Writes => return "CWE-400",
             _ => {}
         }
         if has(&["stack overflow", "stack-overflow", "maximum call stack", "recursion depth", "stackoverflow", "stack level too deep"]) {
@@ -680,6 +715,24 @@ mod tests {
         assert_eq!(of(None, Some(11)).summary, "ended by SIGSEGV");
         assert_eq!(of(Some(139), None).kind, Kind::Crash);
         assert_eq!(of(None, Some(9)).kind, Kind::Memory);
+    }
+
+    #[test]
+    fn a_write_past_the_limits_is_no_crash() {
+        let signal = read("", Ended { exit: None, signal: Some(25) }).unwrap();
+        assert_eq!((signal.kind, signal.cwe()), (Kind::Writes, "CWE-400"));
+        assert_eq!(read("", Ended { exit: Some(153), signal: None }).unwrap(), signal);
+        // What the drivers say, each in the words of its language.
+        let of = |what: &str| read(&format!("Uncaught {what}\n    at unpack (/work/src/a.py:4)\n\nchennai driver\n"), Ended { exit: Some(70), signal: None }).unwrap();
+        for what in ["OSError: [Errno 27] File too large", "Errno::EFBIG: File too large", "java.io.IOException: File too large", "System.IO.IOException: [Errno 27] The file is too large."] {
+            let large = of(what);
+            assert_eq!((large.kind, large.summary.as_str(), large.frames.len()), (Kind::Writes, LARGE_FILE, 1), "{what}");
+        }
+        assert_eq!(of("java.io.IOException: No space left on device").summary, FULL_DISK);
+        let node = "Uncaught Error: EFBIG: file too large, write\n    at unpack (file:///work/src/a.js:4:3)\n\nNode.js v26.0.0\n";
+        assert_eq!(read(node, Ended { exit: Some(70), signal: None }).unwrap().kind, Kind::Writes);
+        // A limit of the reader itself is none of these.
+        assert_eq!(of("IndexError: File too large").kind, Kind::Panic);
     }
 
     #[test]

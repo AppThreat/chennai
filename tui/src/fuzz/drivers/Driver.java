@@ -326,6 +326,17 @@ public final class Driver {
         }).collect(Collectors.joining("\n"));
     }
 
+    /** The write that went past a limit of the container, also where the reader made another error of it. */
+    static Throwable fullDisk(Throwable error) {
+        for (int n = 0; error != null && n < 8; n++, error = error.getCause()) {
+            String said = String.valueOf(error.getMessage());
+            if (error instanceof IOException && (said.endsWith("File too large") || said.endsWith("No space left on device"))) {
+                return error;
+            }
+        }
+        return null;
+    }
+
     static boolean isDefect(Throwable error) {
         boolean known = false;
         for (Class<?> c = error.getClass(); c != null; c = c.getSuperclass()) {
@@ -434,7 +445,10 @@ public final class Driver {
             }
             // What a static part throws is told by the class that needed it.
             Throwable cause = error instanceof ExceptionInInitializerError && error.getCause() != null ? error.getCause() : error;
-            if (isDefect(cause)) {
+            Throwable full = fullDisk(cause);
+            if (full != null) {
+                found = full;
+            } else if (isDefect(cause)) {
                 found = cause;
             } else if (tells) {
                 String text = String.valueOf(cause.getMessage());

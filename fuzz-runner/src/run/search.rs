@@ -130,7 +130,7 @@ impl Server {
         unsafe {
             command.pre_exec(|| {
                 libc::setsid();
-                for (what, to) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_FSIZE, 64 << 20)] {
+                for (what, to) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_FSIZE, super::failure::MAX_FILE)] {
                     libc::setrlimit(what, &libc::rlimit { rlim_cur: to, rlim_max: to });
                 }
                 Ok(())

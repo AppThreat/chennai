@@ -10,6 +10,7 @@
 
 import builtins
 import contextlib
+import errno
 import faulthandler
 import importlib.util
 import linecache
@@ -156,6 +157,15 @@ def stack_of(error):
     return out[:40]
 
 
+def full_disk(error):
+    """The write that went past a limit of the container, also where the reader made another error of it."""
+    for _ in range(8):
+        if isinstance(error, OSError) and error.errno in (errno.EFBIG, errno.ENOSPC):
+            return error
+        error = getattr(error, "__cause__", None) or getattr(error, "__context__", None)
+    return None
+
+
 def is_defect(error):
     if isinstance(error, CheckFailed):
         return True
@@ -295,7 +305,9 @@ def once(fuzz, path, tells):
     except KeyboardInterrupt:
         raise
     except BaseException as error:
-        if is_defect(error):
+        if full := full_disk(error):
+            found = full
+        elif is_defect(error):
             found = error
         elif tells:
             say(f"refused: {type(error).__name__}: {str(error)[:300]}")
