@@ -9,3 +9,8 @@ signed 32 bit index of the folder, a length byte and the name.
 The defects of `planted` are a negative folder index that is used (a crash), a page that is its own next
 page (a hang), a number of folders that is believed (memory), and an entry of an unknown type that ends
 the list without an error (lost records). `tests/fuzz.rs` runs both.
+
+The languages with a driver of chennai (`python`, `php`, `ruby`, `java`, `kotlin`, `scala`, `dotnet`,
+`fsharp` and `visualbasic`) read a list in text: `folders 2`, the folders, and then lines such as
+`file 0 ls`, `next 5`, which goes on at that line, and `owner root`. Their `planted` has the same four
+defects, and a fifth: the name behind `owner` gets to a shell.

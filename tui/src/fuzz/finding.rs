@@ -20,7 +20,7 @@ fn places(project: &Path, run: &Run, found: &Found) -> (Location, Location) {
     let own = found.own_place().filter(|p| found.kind != "hang" && project.join(&p.file).is_file());
     let entry = Some(run.file.as_str()).filter(|f| !f.is_empty() && project.join(f).is_file());
     let manifest = || {
-        ["go.mod", "Cargo.toml", "package.json", "CMakeLists.txt", "Makefile"].into_iter().find(|f| project.join(f).is_file())
+        ["go.mod", "Cargo.toml", "package.json", "CMakeLists.txt", "Makefile", "pyproject.toml", "composer.json", "Gemfile.lock", "pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"].into_iter().find(|f| project.join(f).is_file())
     };
     let sink = match (own, entry) {
         (Some(place), _) => location(&place.file, place.line, &found.kind),
@@ -34,10 +34,10 @@ fn places(project: &Path, run: &Run, found: &Found) -> (Location, Location) {
     (source, sink)
 }
 
-fn remediation(found: &Found) -> String {
+pub fn remediation(found: &Found) -> String {
     let fix = match found.kind.as_str() {
         "hang" if found.cwe == "CWE-1333" => "Write the expression so that it can match in one way only, or limit the length of what it is given.",
-        "hang" => "Make each turn of the loop use up input, or remember which offsets were visited, and stop with an error when one comes back.",
+        "hang" => "Make each turn of the loop use up input, or remember what was visited, and stop with an error when it comes back. Where one thing refers to others that refer to others, keep each result and count all steps together: a limit for the depth alone does not bound the work.",
         "check" if found.cwe == "CWE-1321" => "Keep what the input names in a Map or in an object without a prototype, and refuse __proto__, constructor and prototype.",
         "check" if found.cwe == "CWE-78" => "Start the program with a list of arguments and without a shell.",
         "check" if found.cwe == "CWE-88" => "Put -- before arguments from the input, or refuse those that begin with a dash.",

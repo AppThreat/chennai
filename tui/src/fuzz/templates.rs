@@ -89,7 +89,7 @@ pub fn samples(project: &Path, function: &str) -> Vec<String> {
     let all: std::collections::BTreeSet<String> = all.into_iter().collect();
     let mut out: Vec<String> = Vec::new();
     for file in all.iter().filter(|f| super::fix::is_test(f)) {
-        let code = ["go", "rs", "c", "cc", "cpp", "js", "mjs", "cjs", "ts", "py", "php", "rb"].contains(&file.rsplit('.').next().unwrap_or_default());
+        let code = ["go", "rs", "c", "cc", "cpp", "js", "mjs", "cjs", "ts", "py", "php", "rb", "java", "kt", "scala", "cs", "fs", "vb"].contains(&file.rsplit('.').next().unwrap_or_default());
         let Some(text) = code.then(|| text_of(project, file).ok()).flatten() else { continue };
         for (at, _) in text.match_indices(bare) {
             let after = &text[at + bare.len()..];
@@ -158,7 +158,7 @@ pub fn write(project: &Path, target: &Target) -> Result<(Spec, Files), String> {
         Language::Rust => rust(project, target)?,
         Language::C => c(project, target)?,
         Language::Javascript => javascript(project, target)?,
-        Language::Python | Language::Php | Language::Ruby => managed(project, target)?,
+        Language::Python | Language::Php | Language::Ruby | Language::Java | Language::Kotlin | Language::Scala | Language::Dotnet => managed(project, target)?,
         Language::Program => return Err("a program needs --program with its command".into()),
     };
     spec.directory = directory;
@@ -400,6 +400,33 @@ fn javascript(project: &Path, target: &Target) -> Result<(String, Vec<(String, S
     Ok((directory, vec![("harness.mjs".into(), code)]))
 }
 
+/// The part of a build in Java, Kotlin or Scala that `file` is in.
+pub fn jvm_folder(project: &Path, file: &str) -> String {
+    let named = ["pom.xml", "build.gradle", "build.gradle.kts", "build.sbt", "build.xml", "MODULE.bazel"];
+    let found = named.iter().filter_map(|n| folder_with(project, file, n)).max_by_key(String::len).unwrap_or_default();
+    // A part of sbt has no file of its own, and its sources are in a folder by the usual name.
+    match file.split_once("/src/main/") {
+        Some((part, _)) if part.len() > found.len() => part.into(),
+        _ => found,
+    }
+}
+
+/// The folder with the project file of .NET above `file`, and the name that all names of it begin with.
+fn dotnet_folder(project: &Path, file: &str) -> (String, String) {
+    for folder in Path::new(file).ancestors().skip(1) {
+        let mut all: Vec<std::path::PathBuf> = std::fs::read_dir(project.join(folder)).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        all.retain(|f| f.extension().is_some_and(|e| languages::dotnet::PROJECTS.iter().any(|p| e == *p)));
+        all.sort();
+        if let Some(found) = all.first() {
+            let text = store::read_back(found, 4 << 20).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let named = text.split("<RootNamespace>").nth(1).and_then(|t| t.split('<').next()).map(|t| t.trim().to_string());
+            let root = named.unwrap_or_else(|| found.file_stem().unwrap_or_default().to_string_lossy().replace([' ', '-'], "_"));
+            return (folder.to_string_lossy().replace('\\', "/"), root);
+        }
+    }
+    (String::new(), String::new())
+}
+
 /// The harness for a language with a driver of its own.
 fn managed(project: &Path, target: &Target) -> Result<(String, Vec<(String, String)>), String> {
     let needs_more = || format!("{} {BY_HAND}", target.function);
@@ -419,6 +446,12 @@ fn managed(project: &Path, target: &Target) -> Result<(String, Vec<(String, Stri
             (directory, languages::python::template(&method, inside))
         }
         Language::Php => (folder_with(project, &target.file, "composer.json").unwrap_or_default(), languages::php::template(&method, &target.file)),
+        Language::Dotnet => {
+            let (directory, root) = dotnet_folder(project, &target.file);
+            let ending = target.file.rsplit('.').next().unwrap_or_default();
+            (directory, languages::dotnet::template(ending, &method, &root))
+        }
+        language if languages::is_jvm(language) => (jvm_folder(project, &target.file), languages::jvm::template(language, &method)),
         _ => (folder_with(project, &target.file, "Gemfile.lock").unwrap_or_default(), languages::ruby::template(&method, &target.file)),
     };
     Ok((directory, vec![(driver.harness.into(), code.ok_or_else(needs_more)?)]))
@@ -637,15 +670,21 @@ pub fn build_script(spec: &Spec, sources: &[String], has_main: impl Fn(&str) -> 
                 );
             }
         }
-        Language::Python | Language::Php | Language::Ruby => {
+        Language::Python | Language::Php | Language::Ruby | Language::Java | Language::Kotlin | Language::Scala | Language::Dotnet => {
             out.push_str(&format!("cd '{directory}'\n"));
             if !own.is_empty() {
                 out.push_str(&format!("{own}\n"));
             }
+            if let Some(driver) = languages::driver(spec.language).filter(|_| languages::is_jvm(spec.language)) {
+                out.push_str(&languages::jvm::build(spec.language, directory.trim_end_matches('/'), &languages::harness(spec, driver)));
+            }
+            if spec.language == Language::Dotnet {
+                out.push_str(&languages::dotnet::build(directory.trim_end_matches('/'), &spec.file, spec.generate.command.is_empty()));
+            }
             // A harness that cannot be loaded is known now, and not at each input.
             let load: Vec<String> = languages::command(spec, 1024).unwrap_or_default().iter().map(|a| format!("'{a}'")).collect();
             out.push_str(&format!("{}\n", load.join(" ")));
-            if let Some(driver) = languages::driver(spec.language).filter(|_| spec.generate.command.is_empty()) {
+            if let Some(driver) = languages::driver(spec.language).filter(|d| spec.generate.command.is_empty() && !d.runs.is_empty()) {
                 let generator = format!("/work/target/generator/{}", driver.generator);
                 out.push_str(&format!("if [ -f {generator} ]; then\n  {} {generator} /work/made/seeds /work/made/cases\nfi\n", driver.runs));
             }
@@ -729,7 +768,7 @@ pub fn command(spec: &Spec, memory_mb: u64) -> Vec<String> {
 
 /// The beginnings of the files that are the toolchain's or the harness's, in a stack.
 pub fn not_own(spec: &Spec) -> Vec<String> {
-    let mut out: Vec<String> = ["/usr/", "/rustc/", "/work/target/", "/work/cache/go", "(/", "../", "/build/", "/root/", "/lib/", "library/", "node:", NODE_AT]
+    let mut out: Vec<String> = ["/usr/", "/rustc/", "/work/target/", "/work/cache/go", "(/", "../", "/build/", "/root/", "/lib/", "library/", "node:", "/__w/", "/_/", NODE_AT]
         .map(String::from)
         .to_vec();
     out.extend(languages::driver(spec.language).map(|d| format!("/work/{}", d.file)));

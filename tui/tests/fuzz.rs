@@ -1,8 +1,8 @@
 //! `chennai fuzz` on the samples in `tests-data/fuzz`, and on targets that do harm.
 //!
 //! `cargo test --test fuzz -- --ignored --test-threads=2` needs docker or podman with the images
-//! `golang`, `rust`, `gcc` and `node`, which it does not pull. More at once leave each too little
-//! time. The tests without that run everywhere.
+//! of the languages, which it does not pull: see `Language::images`. More at once leave each too
+//! little time. The tests without that run everywhere.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const NEEDS: &str = "a container engine with the images golang, rust, gcc and node";
+const NEEDS: &str = "a container engine with the images of the languages";
 
 /// A copy of a sample in a folder of its own.
 fn sample(name: &str) -> TempDir {
@@ -159,6 +159,48 @@ fn ruby_samples() {
     managed("ruby");
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image eclipse-temurin"]
+fn java_samples() {
+    managed("java");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image gradle"]
+fn kotlin_samples() {
+    managed("kotlin");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image eclipse-temurin, and a compiler in a cache of sbt"]
+fn scala_samples() {
+    managed("scala");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image mcr.microsoft.com/dotnet/sdk"]
+fn dotnet_samples() {
+    managed("dotnet");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image mcr.microsoft.com/dotnet/sdk"]
+fn visualbasic_samples() {
+    managed("visualbasic");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a container engine with the image mcr.microsoft.com/dotnet/sdk"]
+fn fsharp_samples() {
+    managed("fsharp");
+}
+
 /// Only the fuzzer of Go gets to these defects: one is behind four bytes, and one takes two values.
 #[test]
 #[ignore = "needs a container engine with the image golang"]
@@ -185,6 +227,29 @@ fn the_fuzz_tests_of_a_go_project_run_with_the_fuzzer_of_go() {
     let run = json(&fuzz(project.path(), &["run", "fuzzsound", "--allow-fuzz", "--time", "10", "--json"]));
     assert_eq!(run["results"].as_array().unwrap().len(), 0, "{run}");
     assert!(run["native"]["executions"].as_u64().unwrap() > 1000, "{run}");
+}
+
+/// The tests are for Atheris and Jazzer, neither of which the images have.
+#[test]
+#[ignore = "needs a container engine with the images python and eclipse-temurin"]
+fn the_fuzz_tests_of_a_python_or_java_project_run() {
+    let project = tempfile::tempdir().unwrap();
+    write(
+        project.path().join("fuzz/fuzz_table.py"),
+        "import sys\nimport atheris\n\n\ndef read(data):\n    return data[data[0]] if data[:1] else 0\n\n\n\
+         def one(data):\n    read(atheris.FuzzedDataProvider(data).ConsumeBytes(9))\n\n\n\
+         def main():\n    atheris.Setup(sys.argv, one)\n    atheris.Fuzz()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    );
+    let java = project.path().join("src/main/java/table");
+    write(java.join("Table.java"), "package table;\n\npublic class Table {\n    public static int read(byte[] data) {\n        return data.length == 0 ? 0 : data[data[0] & 255];\n    }\n}\n");
+    write(java.join("TableFuzzer.java"), "package table;\n\npublic class TableFuzzer {\n    public static void fuzzerTestOneInput(byte[] data) {\n        Table.read(data);\n    }\n}\n");
+    for (name, file, line) in [("fuzz-table", "fuzz/fuzz_table.py", 6), ("tablefuzzer", "src/main/java/table/Table.java", 5)] {
+        let output = fuzz(project.path(), &["run", name, "--allow-fuzz", "--time", "20", "--json"]);
+        let run = json(&output);
+        assert_eq!(kinds(&run), [("panic".to_string(), "confirmed".to_string())], "{name}: {}", said(&output));
+        let place = &run["results"][0]["stack"][0];
+        assert!(file.ends_with(place["file"].as_str().unwrap()) && place["line"] == line, "{run}");
+    }
 }
 
 #[test]

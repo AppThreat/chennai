@@ -26,7 +26,7 @@ fn escaped(name: &str) -> String {
     out
 }
 
-fn plain(name: &str) -> bool {
+pub(super) fn plain(name: &str) -> bool {
     !name.is_empty()
         && !name.split('/').any(|p| p.is_empty() || p == "." || p == "..")
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_./+~".contains(c))
@@ -137,7 +137,7 @@ printf '[source.crates-io]\nreplace-with = "copied"\n[source.copied]\ndirectory 
 
 /// The most that the packages of Node may take together, and one of them alone. Larger ones hold
 /// programs for a system, which a reader of input does not need.
-const MOST_NODE: u64 = 400 << 20;
+pub(super) const MOST_NODE: u64 = 400 << 20;
 const MOST_PACKAGE: u64 = 60 << 20;
 
 /// Copy the installed packages that the `package.json` in `directory` names, and what those need, to
@@ -261,7 +261,7 @@ fn link(place: &Path, found: &Path, to: &Path) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 /// Copy `from` to `to` without links, and without what only speeds up a start. Returns its size.
-fn copy_tree(from: &Path, to: &Path, most: u64) -> Result<Option<u64>, String> {
+pub(super) fn copy_tree(from: &Path, to: &Path, most: u64) -> Result<Option<u64>, String> {
     let (mut files, mut sum, mut open) = (Vec::new(), 0, vec![from.to_path_buf()]);
     while let Some(folder) = open.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -285,14 +285,14 @@ fn copy_tree(from: &Path, to: &Path, most: u64) -> Result<Option<u64>, String> {
     Ok(Some(sum))
 }
 
-fn folders(below: &Path) -> Vec<PathBuf> {
+pub(super) fn folders(below: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(below).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     out.sort();
     out
 }
 
 /// The folder and those above it, up to the project.
-fn upwards(project: &Path, directory: &str) -> Vec<PathBuf> {
+pub(super) fn upwards(project: &Path, directory: &str) -> Vec<PathBuf> {
     let own = project.join(directory);
     own.ancestors().take_while(|a| a.starts_with(project)).map(Path::to_path_buf).collect()
 }

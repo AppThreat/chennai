@@ -62,6 +62,7 @@ EXCEPTIONS = {
     "CHENNAI_DONE": "set inside the container that runs a test",
     "CHENNAI_INPUT": "set inside the container that runs a test",
     "CHENNAI_MARKER": "set inside the container that runs a test",
+    "CHENNAI_PATH": "set inside the container that runs a fuzz target",
     "GIT_CONFIG_COUNT": "set by chennai for the git that it starts",
     "SSH_ASKPASS_REQUIRE": "set by chennai for the git that it starts",
     "FTP_PROXY": "only set to nothing in the containers that run tests",

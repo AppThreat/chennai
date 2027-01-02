@@ -16,13 +16,9 @@ static C_TARGET: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^(?:extern\s+.C.
 static NODE_TARGET: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?m)^\s*(?:(?:module\.)?exports\.fuzz\s*=|export\s+(?:async\s+)?function\s+fuzz\s*\(|export\s+const\s+fuzz\s*=)")
 });
-/// The fuzz tests that chennai lists and does not run.
-static OTHERS: LazyLock<[(Regex, &'static [&'static str], &'static str); 2]> = LazyLock::new(|| {
-    [
-        (regex(r"\bvoid\s+fuzzerTestOneInput\s*\(|@FuzzTest\b"), &["java", "kt"][..], "Jazzer"),
-        (regex(r"\batheris\.(?:Setup|Fuzz)\s*\("), &["py"][..], "Atheris"),
-    ]
-});
+static ATHERIS: LazyLock<Regex> = LazyLock::new(|| regex(r"\batheris\.Setup\s*\("));
+static JAZZER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:\bvoid|\bfun)\s+fuzzerTestOneInput\s*\(\s*(?:final\s+)?(?:\w+\s*:\s*)?(byte\s*\[\]|ByteArray)?|@FuzzTest\b"));
+static PACKAGE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^\s*package\s+([\w.]+)"));
 
 fn line_of(text: &str, at: usize) -> Option<u32> {
     Some(text[..at].lines().count() as u32 + u32::from(text[..at].ends_with('\n') || at == 0))
@@ -93,20 +89,38 @@ pub fn find(source: &Source<'_>) -> Vec<Target> {
             })
             .into_iter()
             .collect(),
-        ending => OTHERS
-            .iter()
-            .filter(|(_, endings, _)| endings.contains(&ending))
-            .filter_map(|(pattern, _, tool)| {
-                let found = pattern.find(text)?;
-                let name = file.rsplit('/').next().unwrap_or(file).split('.').next().unwrap_or(file);
-                let why = format!("the project has this fuzz test, for {tool}");
-                let mut target = base(Language::Program, name, found.start(), &why);
-                target.score = 1;
-                target.cannot = Some(format!("chennai does not run fuzz tests of {tool} yet"));
-                Some(target)
+        "py" => ATHERIS
+            .find(text)
+            .map(|found| {
+                let mut target = base(Language::Python, stem(file), found.start(), "the project has this fuzz test, for Atheris");
+                target.input = "bytes".into();
+                target
             })
+            .into_iter()
             .collect(),
+        "java" | "kt" => JAZZER
+            .captures(text)
+            .map(|c| {
+                let language = if ending == "kt" { Language::Kotlin } else { Language::Java };
+                let at = c.get(0).map_or(0, |m| m.start());
+                let mut target = base(language, stem(file), at, "the project has this fuzz test, for Jazzer");
+                // The class, which the driver loads by its full name.
+                target.existing = PACKAGE.captures(text).map_or(String::new(), |p| format!("{}.", &p[1])) + stem(file);
+                target.input = "bytes".into();
+                if c.get(1).is_none() {
+                    target.score = 1;
+                    target.cannot = Some("only fuzz tests of Jazzer that take a byte array run here".into());
+                }
+                target
+            })
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
     }
+}
+
+fn stem(file: &str) -> &str {
+    file.rsplit('/').next().unwrap_or(file).split('.').next().unwrap_or(file)
 }
 
 /// The one value of a corpus file of `go test`, when it has one of bytes or text.

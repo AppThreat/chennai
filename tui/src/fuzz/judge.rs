@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 pub const TIMES: u32 = 3;
 /// How many inputs of one failure are tried.
 const INPUTS: usize = 3;
+/// How many hangs are judged at the same time.
+const AT_ONCE: usize = 3;
 const MINIMIZED: usize = 12;
 const MINIMIZE_SECONDS: u64 = 10;
 /// The time for all of them together. `chennai fuzz minimize` gives one more of it.
@@ -237,21 +239,28 @@ pub fn judge(
         groups.entry(key).or_default().push(candidate);
     }
     let mut chosen: Vec<Candidate> = Vec::new();
-    for group in groups.values_mut() {
+    // Two inputs are over their time at one place for two reasons when one of them is only slow.
+    let mut others: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
+    for (signature, group) in &mut groups {
         group.sort_by_key(|c| (c.bytes, c.input.clone()));
         group.dedup_by(|a, b| a.input == b.input);
         let most = if group[0].ran.kind.as_deref() == Some("hang") { 1 } else { INPUTS };
-        chosen.extend(group.drain(..).take(most));
+        let rest = group.split_off(most.min(group.len()));
+        if most == 1 {
+            others.insert(signature.clone(), rest.into_iter().take(INPUTS - 1).collect());
+        }
+        chosen.append(group);
     }
     if chosen.is_empty() {
         return Ok(Vec::new());
     }
     let (slow, quick): (Vec<Candidate>, Vec<Candidate>) =
         chosen.into_iter().partition(|c| c.ran.kind.as_deref() == Some("hang"));
-    let mut tried = repeat(bench, run, folder, &quick, bench.limits.input_ms, cancel)?;
+    let mut tried = repeat(bench, run, folder, &quick, bench.limits.input_ms, "judge", cancel)?;
     // What took too long here gets the time that a hang is judged by.
     let mut late: Vec<Candidate> = Vec::new();
-    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    // Where a hang is judged anyway, one more input for it says nothing new.
+    let mut places: BTreeMap<String, usize> = slow.iter().filter(|c| !c.ran.signature.ends_with('|')).map(|c| (c.ran.signature.clone(), INPUTS)).collect();
     tried.retain(|(candidate, runs)| {
         let Some((ran, output)) = runs.iter().find(|(r, _)| r.kind.as_deref() == Some("hang")) else { return true };
         let seen = places.entry(ran.signature.clone()).or_default();
@@ -262,7 +271,29 @@ pub fn judge(
         }
         false
     });
-    tried.extend(repeat(bench, run, folder, &[slow, late].concat(), HANG_MS, cancel)?);
+    // Most of their time is waiting, so a few are tried at once, each in a container of its own.
+    let mut long = [slow, late].concat();
+    while !long.is_empty() {
+        let mut next = Vec::new();
+        for some in long.chunks(AT_ONCE) {
+            let one = |(n, candidate)| move || repeat(bench, run, folder, std::slice::from_ref(candidate), HANG_MS, &format!("judge-{n}"), cancel);
+            let all: Vec<Result<Runs, String>> = std::thread::scope(|scope| {
+                let started: Vec<_> = some.iter().enumerate().map(|c| scope.spawn(crate::shared::run::scoped(one(c)))).collect();
+                started.into_iter().map(|s| s.join().unwrap_or_else(|_| Err("an input could not be judged".into()))).collect()
+            });
+            for runs in all {
+                let runs = runs?;
+                for (candidate, ran) in &runs {
+                    let hangs = ran.iter().any(|(r, _)| r.kind.as_deref() == Some("hang"));
+                    if let Some(other) = others.get_mut(&candidate.ran.signature).filter(|o| !hangs && !o.is_empty()) {
+                        next.push(other.remove(0));
+                    }
+                }
+                tried.extend(runs);
+            }
+        }
+        long = next;
+    }
 
     let mut out: BTreeMap<String, Found> = BTreeMap::new();
     for (candidate, runs) in tried {
@@ -312,12 +343,13 @@ fn repeat(
     folder: &Path,
     candidates: &[Candidate],
     input_ms: u64,
+    out: &str,
     cancel: &AtomicBool,
 ) -> Result<Runs, String> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let out = bench.out("judge")?;
+    let out = bench.out(out)?;
     let mut files = Vec::new();
     for (number, candidate) in candidates.iter().enumerate() {
         std::fs::create_dir_all(out.join("in")).map_err(|e| e.to_string())?;

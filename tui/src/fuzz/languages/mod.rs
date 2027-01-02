@@ -6,6 +6,8 @@
 //! from an error that a reader raises on purpose, says where a hang is, and answers the search of the
 //! helper with the code that each input reached.
 
+pub mod dotnet;
+pub mod jvm;
 pub mod php;
 pub mod python;
 pub mod ruby;
@@ -52,11 +54,21 @@ pub fn harness_file(language: Language) -> Option<String> {
     driver(language).map(|d| format!("harness/{}", d.harness))
 }
 
+/// Where each language has the code that a person reads first, in the folder of a target.
+pub fn harness_files() -> Vec<String> {
+    let others = ["harness/main.go", "harness/main.rs", "harness/harness.c", "harness/reader.c", "harness/harness.mjs"].map(String::from);
+    others.into_iter().chain(Language::ALL.into_iter().filter_map(harness_file)).collect()
+}
+
 pub fn driver(language: Language) -> Option<&'static Driver> {
     match language {
         Language::Python => Some(&python::DRIVER),
         Language::Php => Some(&php::DRIVER),
         Language::Ruby => Some(&ruby::DRIVER),
+        Language::Dotnet => Some(&dotnet::DRIVER),
+        Language::Java => Some(&jvm::JAVA),
+        Language::Kotlin => Some(&jvm::KOTLIN),
+        Language::Scala => Some(&jvm::SCALA),
         _ => None,
     }
 }
@@ -67,6 +79,10 @@ pub fn methods(file: &str, text: &str) -> Option<(Language, Vec<Method>)> {
         "py" => (Language::Python, python::methods(text)),
         "php" => (Language::Php, php::methods(text)),
         "rb" => (Language::Ruby, ruby::methods(text)),
+        ending @ ("cs" | "fs" | "vb") => (Language::Dotnet, dotnet::methods(ending, text)),
+        "java" => (Language::Java, jvm::methods(Language::Java, text)),
+        "kt" => (Language::Kotlin, jvm::methods(Language::Kotlin, text)),
+        "scala" => (Language::Scala, jvm::methods(Language::Scala, text)),
         _ => return None,
     })
 }
@@ -79,6 +95,16 @@ pub fn harness(spec: &Spec, driver: &Driver) -> String {
 /// How the driver is started, up to the files.
 pub fn command(spec: &Spec, memory_mb: u64) -> Option<Vec<String>> {
     let driver = driver(spec.language)?;
+    if spec.language == Language::Dotnet {
+        return Some(dotnet::command(memory_mb));
+    }
+    if is_jvm(spec.language) {
+        // A small place for what is new keeps the garbage of a loop from looking like memory that is held.
+        let options = ["-XX:+UseSerialGC", "-Xmn16m", "-XX:-UsePerfData", "-Djava.awt.headless=true", "-cp", jvm::DRIVER_AT, "Driver", jvm::CLASSES];
+        let class = if spec.existing.is_empty() { "Harness" } else { &spec.existing };
+        let most = format!("-Xmx{}m", memory_mb * 5 / 8);
+        return Some(["java", &most].into_iter().chain(options).chain([class]).map(String::from).collect());
+    }
     let at = format!("/work/{}", driver.file);
     let mut out: Vec<String> = match spec.language {
         Language::Php => vec!["php".into(), "-d".into(), format!("memory_limit={}M", memory_mb / 2), at],
@@ -97,6 +123,10 @@ pub fn search_command(spec: &Spec, memory_mb: u64) -> Option<Vec<String>> {
     }
     let choose = "if command -v phpdbg > /dev/null; then exec phpdbg -qrr \"$@\"; else exec php \"$@\"; fi";
     Some(["sh", "-c", choose, "php"].into_iter().map(String::from).chain(command.into_iter().skip(1)).collect())
+}
+
+pub fn is_jvm(language: Language) -> bool {
+    matches!(language, Language::Java | Language::Kotlin | Language::Scala)
 }
 
 /// Where the code of the project and its packages is looked for. `work` is the work folder on the host.
@@ -178,6 +208,37 @@ pub fn indented(text: &str, from: usize, indent: usize) -> std::ops::Range<usize
     from..end
 }
 
+/// A type or a function that something is in.
+#[derive(Debug)]
+pub struct Around {
+    /// What stands before the word that says what it is.
+    pub marks: String,
+    pub kind: String,
+    pub name: String,
+}
+
+/// What the code at `at`, which is `indent` deep, is in, the outermost first. It goes by the indentation.
+/// `opens` has the marks, the kind and the name as its groups.
+pub fn around(text: &str, at: usize, indent: usize, opens: &regex::Regex) -> Vec<Around> {
+    let (mut deep, mut out) = (indent, Vec::new());
+    for line in text[..at].lines().rev() {
+        let code = line.trim_start();
+        let here = line.len() - code.len();
+        if deep == 0 {
+            break;
+        }
+        if here >= deep || code.is_empty() || code.starts_with(['{', '}', ')', '@', '*', '/', '#', '[']) {
+            continue;
+        }
+        deep = here;
+        if let Some(c) = opens.captures(line) {
+            let part = |n: usize| c.get(n).map_or(String::new(), |m| m.as_str().trim().to_string());
+            out.insert(0, Around { marks: part(1), kind: part(2), name: part(3) });
+        }
+    }
+    out
+}
+
 /// The words of a name, in lower case: `lockData` and `lock_data` have two.
 fn last_word(name: &str) -> String {
     let name = name.trim_matches(|c: char| !c.is_alphanumeric());
@@ -193,6 +254,10 @@ fn last_word(name: &str) -> String {
 
 /// What the name of a parameter says about its value, where no type does.
 pub fn by_name(name: &str) -> Option<&'static str> {
+    let whole: String = name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    if whole.ends_with("filename") {
+        return Some("path");
+    }
     Some(match last_word(name).as_str() {
         "buffer" | "buf" | "bytes" | "blob" | "binary" | "payload" => "bytes",
         "stream" | "fp" | "fh" | "fileobj" | "io" | "reader" | "fd" => "stream",

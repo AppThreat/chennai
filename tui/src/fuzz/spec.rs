@@ -20,13 +20,18 @@ pub enum Language {
     Python,
     Php,
     Ruby,
+    Java,
+    Kotlin,
+    Scala,
+    /// C#, F# and Visual Basic.
+    Dotnet,
     /// A program that reads a file, whatever it is written in.
     #[default]
     Program,
 }
 
 impl Language {
-    pub const ALL: [Language; 8] = [
+    pub const ALL: [Language; 12] = [
         Language::Go,
         Language::Rust,
         Language::C,
@@ -34,6 +39,10 @@ impl Language {
         Language::Python,
         Language::Php,
         Language::Ruby,
+        Language::Java,
+        Language::Kotlin,
+        Language::Scala,
+        Language::Dotnet,
         Language::Program,
     ];
 
@@ -46,6 +55,10 @@ impl Language {
             Language::Python => "python",
             Language::Php => "php",
             Language::Ruby => "ruby",
+            Language::Java => "java",
+            Language::Kotlin => "kotlin",
+            Language::Scala => "scala",
+            Language::Dotnet => "dotnet",
             Language::Program => "program",
         }
     }
@@ -64,6 +77,10 @@ impl Language {
             Language::Python => &["python"],
             Language::Php => &["php"],
             Language::Ruby => &["ruby"],
+            Language::Java | Language::Scala => &["eclipse-temurin", "gradle", "maven", "amazoncorretto", "sapmachine"],
+            // It has the compiler too.
+            Language::Kotlin => &["gradle", "eclipse-temurin", "maven", "amazoncorretto", "sapmachine"],
+            Language::Dotnet => &["mcr.microsoft.com/dotnet/sdk"],
             Language::Program => &[],
         }
     }
@@ -78,6 +95,9 @@ impl Language {
             Language::Python => "python:3",
             Language::Php => "php:8-cli",
             Language::Ruby => "ruby:3",
+            Language::Java | Language::Scala => "eclipse-temurin:25",
+            Language::Kotlin => "gradle:jdk25",
+            Language::Dotnet => "mcr.microsoft.com/dotnet/sdk:10.0",
             Language::Program => "debian:stable",
         }
     }

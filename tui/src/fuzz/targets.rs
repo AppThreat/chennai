@@ -74,6 +74,9 @@ static TELLS: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)^(?:\w*_)?(?:parse|decode|read|unmarshal|load|deserialize|unpack|decompress|extract|scan|from_(?:bytes|slice|str|reader)|open|import|lex|tokenize)|(?:parse|decode|unmarshal|deserialize|unpack)(?:[A-Z_]\w*)?$")
 });
 
+/// Names of functions that go through what others read.
+static GATHERS: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:get_?|try_?)?(?:collect|detect|resolve|analy[sz]e|inspect|process|convert|create_?\w*from)"));
+
 /// A call in JavaScript that opens the file that its first argument names.
 static OPENS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(?:\w*[eE]xistsSync|readFile(?:Sync)?|openSync|createReadStream|l?statSync|readdirSync)\(\s*(\w+)\s*[,)]"));
@@ -95,7 +98,8 @@ fn is_hidden(part: &str) -> bool {
 /// Code that no person gives input to, or that is somebody else's.
 fn is_left_out(file: &str) -> bool {
     let parts: Vec<&str> = file.split('/').collect();
-    parts.iter().any(|p| {
+    // .NET has its tests in a project of their own.
+    parts.iter().any(|p| [".Tests", ".Test", ".TestData", ".Benchmarks"].iter().any(|e| p.ends_with(e))) || parts.iter().any(|p| {
         p.starts_with('.') || matches!(
             *p,
             "vendor" | "third_party" | "node_modules" | "testdata" | "examples" | "example" | "benches" | "tests"
@@ -107,7 +111,7 @@ fn is_left_out(file: &str) -> bool {
 /// The functions of a file that read input.
 fn functions(source: &Source<'_>) -> Vec<Target> {
     let (file, text) = (source.file, source.text);
-    let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs", "_test.py", "/conftest.py", "/setup.py", "Test.php", "_test.rb", "_spec.rb"]
+    let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs", "_test.py", "/conftest.py", "/setup.py", "Test.php", "_test.rb", "_spec.rb", "Test.java", "Tests.java", "Test.kt", "Tests.kt", "Test.scala", "Spec.scala", "Suite.scala", "Test.cs", "Tests.cs", "Tests.fs", "Tests.vb"]
         .iter()
         .any(|e| file.ends_with(e))
         || file.rsplit('/').next().is_some_and(|n| n.starts_with("test_"));
@@ -138,14 +142,22 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
         let bare = name.rsplit(['.', ':']).next().unwrap_or(name);
         let tells = TELLS.is_match(bare);
         // Text, and a path, say little by themselves.
-        if !tells && matches!(input, "string" | "path") {
+        let gathers = GATHERS.is_match(bare);
+        if !tells && !gathers && matches!(input, "string" | "path") {
             return;
+        }
+        if gathers && !tells {
+            target.score += 1;
+            target.why.push("its name says that it goes through what it is given".into());
         }
         if tells {
             target.score += 4;
             target.why.push("its name says that it reads a format".into());
         }
-        let risky = risks(language, body);
+        let mut risky = risks(language, body);
+        if regex(&format!(r"\b{}\(", regex::escape(bare))).is_match(body) {
+            risky.push("calls itself");
+        }
         if !risky.is_empty() {
             target.score += risky.len() as u32;
             target.why.push(format!("it {}", risky.join(", ")));
@@ -307,7 +319,7 @@ fn c_input(takes: &str) -> Option<&'static str> {
         return Some("stream");
     }
     let path = |p: &&str| p.contains("char") && p.contains('*') && ["path", "file", "filename", "fname"].iter().any(|n| p.ends_with(n));
-    if parts.iter().any(|p| path(p)) {
+    if parts.iter().any(path) {
         return Some("path");
     }
     (parts.len() == 1 && parts[0].contains("char") && parts[0].contains('*')).then_some("string")
@@ -374,6 +386,46 @@ fn risks(language: Language, body: &str) -> Vec<&'static str> {
                 out.push("reads numbers out of bytes");
             }
         }
+        Language::Java | Language::Kotlin | Language::Scala => {
+            if has(&["Pattern.", ".matches(", ".replaceAll(", "Regex(", ".toRegex(", ".r.", ".matcher("]) {
+                out.push("matches regular expressions");
+            }
+            if has(&["ProcessBuilder", ".exec(", "sys.process", "ProcessImpl"]) {
+                out.push("starts programs");
+            }
+            if has(&["FileOutputStream", "FileWriter", "Files.", "new File(", "File(", "ZipEntry", ".resolve(", "mkdirs"]) {
+                out.push("works with files");
+            }
+            if has(&["ObjectInputStream", "readObject", "Class.forName", "ScriptEngine", "XMLDecoder", ".lookup(", "loadClass", "newInstance"]) {
+                out.push("makes code or objects out of data");
+            }
+            if has(&["ByteBuffer", "readInt(", "readShort(", "getInt(", "readUnsigned", "& 0xff", "& 0xFF", "and 0xff"]) {
+                out.push("reads numbers out of bytes");
+            }
+            if has(&["new byte[", "ByteArray(", "allocate(", "new Array["]) {
+                out.push("allocates by a computed size");
+            }
+        }
+        Language::Dotnet => {
+            if has(&["Regex.", "Regex(", ".IsMatch(", "GeneratedRegex"]) {
+                out.push("matches regular expressions");
+            }
+            if has(&["Process.Start", "ProcessStartInfo"]) {
+                out.push("starts programs");
+            }
+            if has(&["File.", "Path.Combine", "FileStream", "ExtractToDirectory", "ExtractToFile", "Directory.", "ZipArchive", "StreamWriter("]) {
+                out.push("works with files");
+            }
+            if has(&["Assembly.Load", "Activator.", "BinaryFormatter", "Type.GetType(", "TypeNameHandling", "XamlReader", "CSharpScript"]) {
+                out.push("makes code or objects out of data");
+            }
+            if has(&["BinaryPrimitives", "BitConverter", "ReadInt32(", "ReadUInt", "ReadInt16("]) {
+                out.push("reads numbers out of bytes");
+            }
+            if has(&["new byte[", "stackalloc", "ArrayPool", "unsafe"]) {
+                out.push("allocates by a computed size");
+            }
+        }
         _ => {
             if has(&["memcpy(", "memmove(", "strcpy(", "strcat(", "sprintf("]) {
                 out.push("copies memory");
@@ -419,7 +471,12 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
         if !file.starts_with(".chennai/") {
             // What lies in the folders of test data or of others is their test and not one of the project.
             let of_others = file.split('/').any(|p| is_hidden(p) || matches!(p, "testdata" | "vendor" | "third_party" | "node_modules"));
-            all.extend(existing::find(&source).into_iter().filter(|_| !of_others));
+            all.extend(existing::find(&source).into_iter().filter(|_| !of_others).map(|mut t| {
+                if languages::is_jvm(t.language) {
+                    t.directory = super::templates::jvm_folder(project, &t.file);
+                }
+                t
+            }));
         }
         all.extend(functions(&source));
     }
@@ -542,7 +599,15 @@ mod tests {
         let found = find("fuzz/fuzz_targets/parse.rs", "fuzz_target!(|data: &[u8]| {});");
         assert_eq!((found[0].existing.as_str(), found[0].directory.as_str()), ("parse", "fuzz"));
         assert_eq!(find("fuzz/a.js", "module.exports.fuzz = function (data) {")[0].language, Language::Javascript);
-        assert!(find("a.py", "atheris.Setup(sys.argv, t)")[0].cannot.is_some());
+        let found = find("fuzz/a.py", "def t(data):\n    pass\natheris.Setup(sys.argv, t)");
+        assert_eq!((found[0].language, found[0].line, found[0].cannot.is_none()), (Language::Python, Some(3), true));
+        let java = "package a.b;\nclass T {\n  public static void fuzzerTestOneInput(byte[] data) {";
+        let found = find("src/a/b/T.java", java);
+        assert_eq!((found[0].existing.as_str(), found[0].line, found[0].cannot.is_none()), ("a.b.T", Some(3), true));
+        let kotlin = "object T {\n  @JvmStatic fun fuzzerTestOneInput(data: ByteArray) {";
+        assert!(find("T.kt", kotlin)[0].cannot.is_none());
+        let provider = java.replace("byte[]", "FuzzedDataProvider");
+        assert!(find("T.java", &provider)[0].cannot.is_some());
         assert_eq!(find("f.c", "int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {")[0].existing, "f");
     }
 }

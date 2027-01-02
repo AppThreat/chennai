@@ -201,7 +201,9 @@ impl Runtime {
             .map(str::trim)
             .filter(|l| {
                 let name = l.strip_prefix("docker.io/library/").unwrap_or(l);
-                !name.contains('/') && !name.contains("<none>") && valid_image(l)
+                // Microsoft publishes those of .NET only in a registry of its own.
+                let official = !name.contains('/') || name.starts_with("mcr.microsoft.com/dotnet/sdk:");
+                official && !name.contains("<none>") && valid_image(l)
             })
             .map(String::from)
             .collect();

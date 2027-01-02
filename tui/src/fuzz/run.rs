@@ -22,6 +22,9 @@ const MOST_SEEDS: usize = 300;
 const MOST_EARLIER: usize = 100;
 /// The part of the time that the fuzzer of the image or the project gets, where there is one.
 const NATIVE_PART: f64 = 0.4;
+/// And where a driver of chennai goes on from one input to the next, when each change would start a machine
+/// or an interpreter of its own otherwise.
+const DRIVER_PART: f64 = 0.6;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -244,6 +247,8 @@ pub fn build(
             Language::Python => deps::python(project, &spec.directory, &packages)?,
             Language::Php => deps::php(project, &spec.directory, &source)?,
             Language::Ruby => deps::ruby(project, &spec.directory, &packages)?,
+            Language::Dotnet => super::nuget::dotnet(project, &spec.directory, &packages)?,
+            language if languages::is_jvm(language) => super::jars::jvm(project, &spec.directory, language, image.contains("gradle"), &packages)?,
             _ => deps::Copied::default(),
         };
         if let Some(driver) = languages::driver(spec.language) {
@@ -485,6 +490,10 @@ impl Bench {
         if spec.language == Language::C {
             // The sanitizer prints the stack of a program that aborts.
             plan.set("ask", 6);
+        }
+        if languages::is_jvm(spec.language) {
+            // The machine keeps SIGQUIT for itself, so its driver listens to SIGUSR1.
+            plan.set("ask", 10);
         }
         if spec.language == Language::Php {
             // It has a clock of its own and knows no signal, so nothing is sent while it says where it is.
@@ -998,7 +1007,8 @@ fn mutate(
         return Ok(());
     }
     let has_native = !options.no_native && has_native(bench);
-    let part = if has_native { (run.budget as f64 * (1.0 - NATIVE_PART)) as u64 } else { run.budget };
+    let native = if languages::driver(spec.language).is_some() { DRIVER_PART } else { NATIVE_PART };
+    let part = if has_native { (run.budget as f64 * (1.0 - native)) as u64 } else { run.budget };
     let left = part.saturating_sub(run.seconds);
     if left == 0 {
         return Ok(());

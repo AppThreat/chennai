@@ -9,12 +9,15 @@
 # give an option to one, or name a file outside of the project, a host or the code to run.
 
 import builtins
+import contextlib
 import faulthandler
 import importlib.util
 import linecache
 import os
 import signal
+import struct
 import sys
+import types
 
 MARK = "chennai-mark"
 DRIVER = os.path.abspath(__file__)
@@ -175,11 +178,89 @@ def report(error):
     say("\n".join(lines) + "\n\nchennai driver")
 
 
+class DataProvider:
+    """Takes an input apart as the FuzzedDataProvider of Atheris does: numbers from its end, texts from its front."""
+
+    def __init__(self, data):
+        self.data = bytes(data)
+
+    def remaining_bytes(self):
+        return len(self.data)
+
+    def ConsumeBytes(self, count):
+        taken, self.data = self.data[: max(0, count)], self.data[max(0, count) :]
+        return taken
+
+    def ConsumeUInt(self, count):
+        count = min(count, len(self.data))
+        taken, self.data = self.data[len(self.data) - count :], self.data[: len(self.data) - count]
+        return int.from_bytes(taken, "little")
+
+    def ConsumeInt(self, count):
+        number = self.ConsumeUInt(count)
+        return number - (1 << 8 * count) if count and number >> (8 * count - 1) else number
+
+    def ConsumeIntInRange(self, low, high):
+        return low + self.ConsumeUInt(((high - low).bit_length() + 7) // 8) % (high - low + 1)
+
+    def ConsumeIntList(self, count, size):
+        return [self.ConsumeInt(size) for _ in range(count)]
+
+    def ConsumeIntListInRange(self, count, low, high):
+        return [self.ConsumeIntInRange(low, high) for _ in range(count)]
+
+    def ConsumeBool(self):
+        return bool(self.ConsumeUInt(1) & 1)
+
+    def ConsumeProbability(self):
+        return self.ConsumeUInt(4) / 0xFFFFFFFF
+
+    def ConsumeFloat(self):
+        return struct.unpack("<d", self.ConsumeBytes(8).ljust(8, b"\0"))[0]
+
+    ConsumeRegularFloat = ConsumeProbability
+
+    def ConsumeFloatInRange(self, low, high):
+        return low + (high - low) * self.ConsumeProbability()
+
+    def ConsumeUnicode(self, count):
+        return self.ConsumeBytes(count).decode("utf-8", "surrogateescape")
+
+    def ConsumeUnicodeNoSurrogates(self, count):
+        return self.ConsumeBytes(count).decode("utf-8", "replace")
+
+    ConsumeString = ConsumeUnicodeNoSurrogates
+
+    def PickValueInList(self, values):
+        return values[self.ConsumeIntInRange(0, len(values) - 1)]
+
+
+def atheris():
+    """Stands in for Atheris, so that its tests run here: it keeps the function that they give it."""
+    module = types.ModuleType("atheris")
+    module.given = None
+
+    def setup(args, function, *_, **__):
+        module.given = function
+        return args
+
+    module.Setup = setup
+    module.Fuzz = lambda: None
+    module.FuzzedDataProvider = DataProvider
+    module.instrument_imports = lambda *_, **__: contextlib.nullcontext()
+    module.instrument_func = lambda function: function
+    module.instrument_all = lambda *_, **__: None
+    module.enabled_hooks = set()
+    sys.modules.setdefault("atheris", module)
+    return module
+
+
 def load(harness):
     sys.path[:0] = [p for p in os.environ.get("CHENNAI_PATH", "").split(":") if p]
     sys.path.insert(0, os.path.dirname(harness))
     spec = importlib.util.spec_from_file_location("chennai_harness", harness)
     module = importlib.util.module_from_spec(spec)
+    stands_in = atheris()
     sys.modules["chennai_harness"] = module
     spec.loader.exec_module(module)
     for name in ("fuzz", "TestOneInput", "test_one_input"):
@@ -188,6 +269,13 @@ def load(harness):
             if name == "fuzz":
                 return function
             return lambda data, _path: function(data)
+    # A test of Atheris names its function only when it is run as a program.
+    if stands_in.given is None and "atheris" in vars(module):
+        for name in ("main", "fuzz_main"):
+            if callable(getattr(module, name, None)):
+                getattr(module, name)()
+    if stands_in.given:
+        return lambda data, path: stands_in.given(data)
     raise SystemExit(f"{harness} has no function 'fuzz'")
 
 
