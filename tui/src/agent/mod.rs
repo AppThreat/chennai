@@ -1140,7 +1140,29 @@ pub(crate) fn call_arguments(text: &str) -> Value {
     if text.trim().is_empty() {
         return json!({});
     }
-    serde_json::from_str(text).or_else(|e| serde_json::from_str(&escaped(text)).map_err(|_| e)).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: format!("{e}, after {} characters", text.len()) }))
+    serde_json::from_str(text).unwrap_or_else(|_| {
+        let text = escaped(text);
+        serde_json::from_str(&text).unwrap_or_else(|e| json!({ INVALID_ARGUMENTS: not_json(&text, &e) }))
+    })
+}
+
+/// Why arguments are no JSON, with the words before the mistake: a model cannot count to a column, and
+/// without them it makes the same mistake again.
+fn not_json(text: &str, e: &serde_json::Error) -> String {
+    let length = text.len();
+    if e.is_eof() {
+        return format!("{e}, after {length} characters. They were cut off. Send the call again, and make it shorter");
+    }
+    // No line end is left in a string, and the lines between are few.
+    let line: usize = text.split_inclusive('\n').take(e.line().saturating_sub(1)).map(str::len).sum();
+    let at = text.floor_char_boundary((line + e.column()).min(length));
+    let (before, after) = (text.floor_char_boundary(at.saturating_sub(120)), text.floor_char_boundary((at + 40).min(length)));
+    format!(
+        "{e}, of {length} characters. The mistake is at or shortly before the mark <<HERE>> in: {}<<HERE>>{}\nMost often a quote inside a string there \
+         has no backslash. Write each quote of a text as \\\" and correct all such places",
+        &text[before..at],
+        &text[at..after]
+    )
 }
 
 /// Arguments with the escapes that a model forgets when it writes code into a string: a backslash that
@@ -1181,7 +1203,7 @@ fn escaped(text: &str) -> String {
 /// What the model is told of such a call.
 pub fn invalid_arguments(input: &Value) -> Option<String> {
     let why = input[INVALID_ARGUMENTS].as_str()?;
-    Some(format!("the arguments of this call are not valid JSON ({why}). They were cut off, or a string in them is not escaped. Send the call again, and make it shorter if it is long"))
+    Some(format!("the arguments of this call are not valid JSON: {why}. Nothing of the call was used"))
 }
 
 /// Maximum bytes of tool result content sent back to the LLM per tool call.
@@ -2438,6 +2460,10 @@ mod tests {
         assert_eq!(call_arguments("{\"a\":\"x\\x00 \\d \\u{1} \\u0041 \\n \\\\ \\\" \n\"}"), json!({"a": "x\\x00 \\d \\u{1} A \n \\ \" \n"}));
         assert!(invalid_arguments(&call_arguments(r#"{"a":"\"#)).is_some());
         assert!(invalid_arguments(&json!({})).is_none());
+        // The place is shown with the words around it.
+        let text = format!(r#"{{"path":"a.tf","content":"{}\nmodule "net" {{}}"}}"#, "é".repeat(300));
+        let why = invalid_arguments(&call_arguments(&text)).unwrap();
+        assert!(why.contains(r#"module "n<<HERE>>et" {}"#) && why.len() < 800, "{why}");
         let why = invalid_arguments(&call_arguments(r#"{"files":[{"path":"harness/ma"#)).unwrap();
         assert!(why.contains(" characters") && why.contains("Send the call again"), "{why}");
     }

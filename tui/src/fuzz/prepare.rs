@@ -463,7 +463,9 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
                 (said, false)
             }
             Err(why) => {
-                tell(&format!("the model is asked again: {}", crate::agent::markdown::visible(&why)));
+                // The rest of it is for the model.
+                let short = crate::agent::markdown::clip(why.lines().next().unwrap_or_default(), 300);
+                tell(&format!("the model is asked again: {}", crate::agent::markdown::visible(&short)));
                 (format!("not written: {why}"), true)
             }
         };
