@@ -79,10 +79,10 @@ impl Candidate {
     }
 
     /// The reader succeeded and left these records out.
-    pub fn lose(&mut self, lost: Vec<String>, records: Option<Vec<String>>) {
+    pub fn lose(&mut self, lost: Vec<String>, records: Option<Vec<String>>, said: &str) {
         self.ran.kind = Some(Kind::LostResult.name().into());
         self.ran.signature = format!("lost_result|{}", self.origin);
-        self.ran.summary = lost_summary(&lost);
+        self.ran.summary = lost_summary(&lost, records.as_deref().unwrap_or_default(), said);
         (self.lost, self.records) = (lost, records);
     }
 
@@ -129,13 +129,30 @@ impl Candidate {
     }
 }
 
-fn lost_summary(lost: &[String]) -> String {
-    let first = lost.first().map_or("", String::as_str);
-    let first = visible(first).chars().take(80).collect::<String>();
-    match lost.len() {
-        1 => format!("the reader reports success and leaves out the record {first}"),
-        n => format!("the reader reports success and leaves out {n} records, such as {first}"),
+/// What was lost, and what came back in its place. `expected` is all that had to come back, where it is known.
+fn lost_summary(lost: &[String], expected: &[String], said: &str) -> String {
+    // Some expected records are written as the whole line that the harness prints.
+    let bare = |l: &str| l.strip_prefix("record ").unwrap_or(l).trim().to_string();
+    let short = |l: &str| visible(l).chars().take(120).collect::<String>();
+    let first = lost.first().map_or(String::new(), |l| bare(l));
+    let other = (!expected.is_empty()).then(|| changed(&first, expected, said)).flatten();
+    match (lost.len(), other) {
+        (1, Some(other)) => format!("the reader reports success and gives back the record {} as {}", short(&first), short(&other)),
+        (1, None) => format!("the reader reports success and leaves out the record {}", short(&first)),
+        (n, _) => format!("the reader reports success and leaves out {n} records, such as {}", short(&first)),
     }
+}
+
+/// The printed record that nobody expects and that has most words of a lost one.
+fn changed(lost: &str, expected: &[String], said: &str) -> Option<String> {
+    let words: Vec<&str> = lost.split_whitespace().collect();
+    let shared = |line: &str| line.split_whitespace().zip(&words).filter(|(a, b)| a == *b && *a != "-").count();
+    let same = |line: &str| expected.iter().any(|e| e == line || e.strip_prefix("record ") == Some(line));
+    said.lines()
+        .filter_map(|l| l.strip_prefix("record ").map(str::trim))
+        .filter(|l| !same(l) && shared(l) * 2 >= words.len())
+        .max_by_key(|l| shared(l))
+        .map(str::to_string)
 }
 
 fn id(target: &str, signature: &str) -> String {
@@ -304,10 +321,11 @@ fn repeat(
         {
             // A run that goes on after a pause knows what was lost, and not all that was to be there.
             let expected = candidate.records.as_ref().unwrap_or(&candidate.lost);
-            let missing = lost(Some(expected), &text("stdout"));
+            let said = text("stdout");
+            let missing = lost(Some(expected), &said);
             if !missing.is_empty() {
                 ran.kind = Some(Kind::LostResult.name().into());
-                (ran.signature, ran.summary) = (candidate.ran.signature.clone(), lost_summary(&missing));
+                (ran.signature, ran.summary) = (candidate.ran.signature.clone(), lost_summary(&missing, expected, &said));
             }
         }
         let mut output = text("output");
@@ -433,7 +451,7 @@ pub fn repeat_one(
         if ran.kind.is_none() && !lost_before.is_empty() {
             let missing = lost(Some(&lost_before.to_vec()), &text("stdout"));
             if !missing.is_empty() {
-                (ran.kind, ran.summary) = (Some(Kind::LostResult.name().into()), lost_summary(&missing));
+                (ran.kind, ran.summary) = (Some(Kind::LostResult.name().into()), lost_summary(&missing, &[], ""));
             }
         }
         all.push((ran.clone(), stack(bench, &output, &ran), start_of(&output)));
@@ -447,6 +465,17 @@ pub fn repeat_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_record_is_named_once_with_what_came_back() {
+        for record in ["demo 1.0 MIT", "record demo 1.0 MIT"] {
+            let (lost, expected) = ([record.to_string()], [record.to_string(), "other 1.0 MIT".into()]);
+            let said = |said| lost_summary(&lost, &expected, said);
+            assert!(said("record other 1.0 MIT\nok").ends_with("leaves out the record demo 1.0 MIT"));
+            assert!(said("record other 1.0 MIT\nrecord demo 1.0 -\nok").ends_with("gives back the record demo 1.0 MIT as demo 1.0 -"));
+            assert!(said("record noise\nok").ends_with("leaves out the record demo 1.0 MIT"));
+        }
+    }
 
     #[test]
     fn a_loop_that_fills_the_memory_is_still_a_loop() {

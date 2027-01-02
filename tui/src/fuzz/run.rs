@@ -572,16 +572,16 @@ pub fn lost(records: Option<&Vec<String>>, said: &str) -> Vec<String> {
     if !said.lines().any(|l| l.trim() == "ok") {
         return Vec::new();
     }
-    let mut read: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut read: BTreeMap<String, usize> = BTreeMap::new();
     for line in said.lines().filter_map(|l| l.strip_prefix("record ")) {
-        *read.entry(line.trim()).or_default() += 1;
+        *read.entry(plain(line)).or_default() += 1;
     }
     let mut out = Vec::new();
     for record in expected {
         // Some write the whole line that the harness prints.
-        let bare = record.strip_prefix("record ").map(str::trim);
-        let key = [Some(record.as_str()), bare].into_iter().flatten().find(|k| read.get(k).is_some_and(|n| *n > 0));
-        match key.and_then(|k| read.get_mut(k)) {
+        let bare = record.strip_prefix("record ").map(plain);
+        let key = [Some(plain(record)), bare].into_iter().flatten().find(|k| read.get(k).is_some_and(|n| *n > 0));
+        match key.and_then(|k| read.get_mut(&k)) {
             Some(left) => *left -= 1,
             None => out.push(record.clone()),
         }
@@ -589,9 +589,15 @@ pub fn lost(records: Option<&Vec<String>>, said: &str) -> Vec<String> {
     out
 }
 
+/// A record with one word for each way to write that a value is not there.
+fn plain(record: &str) -> String {
+    let word = |w| if matches!(w, "undefined" | "null" | "None" | "nil" | "<nil>" | "\"\"" | "''") { "-" } else { w };
+    record.trim().split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether the harness prints at least one of these records as it is expected.
 fn some_read(expected: &[String], said: &str) -> bool {
-    said.lines().any(|l| l.starts_with("record ") && expected.iter().any(|e| e == l.trim() || e == l[7..].trim()))
+    said.lines().any(|l| l.starts_with("record ") && expected.iter().any(|e| plain(e) == plain(l) || plain(e) == plain(&l[7..])))
 }
 
 /// Why records that are missing may only be written in another way, where no record was ever seen as expected.
@@ -914,7 +920,7 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
             let bytes = store::read_back(&input.path, MOST_INPUT)?;
             let mut made = Candidate::new(folder, &bytes, &format!("{origin} {}: {}", input.name, input.about), ran, &output)?.named(&input.given);
             if ran.kind.is_none() {
-                made.lose(missing, input.records.clone());
+                made.lose(missing, input.records.clone(), &said);
                 let name = format!("lost_result|{}", input.name);
                 made.ran.signature = input.signature.clone().unwrap_or(name);
             }
@@ -1232,6 +1238,14 @@ mod tests {
         for case in ["", "~a", "a~", "a~..", "a~b/c", "a~b~c", "../a", "a b"] {
             assert!(spec(case).is_err(), "{case}");
         }
+    }
+
+    #[test]
+    fn a_value_that_is_not_there_may_be_written_in_several_ways() {
+        let expected = Some(vec!["app undefined null x".to_string()]);
+        assert!(lost(expected.as_ref(), "record app - - x\nok\n").is_empty());
+        assert_eq!(lost(expected.as_ref(), "record app 1.0 - x\nok\n").len(), 1);
+        assert_eq!(lost(Some(&vec!["app 2.1.0".into()]), "record app -\nok\n").len(), 1);
     }
 
     #[test]

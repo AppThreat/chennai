@@ -973,7 +973,8 @@ fn report_finding_tool() -> Value {
         "name": "report_finding",
         "description": "Record a security finding and have it checked. A finding is something an attacker gains from: \
 untrusted input that reaches a call which is safe as written, such as a query with bound parameters or \
-a fixed program with an argument list, is not one. Record a weakness once, at the place where it does \
+a fixed program with an argument list, is not one, nor is an error that nobody handles or an empty \
+setting when you cannot say who gains what from it. Record a weakness once, at the place where it does \
 harm. Give the title, severity, confidence, \
 CWE, source and sink, and what proves them: `proof_expr`, a chen data-flow expression, when an atom \
 is open (the expression you would give atom_reaches or atom_flows), or `proof_ref`, the slice or \
