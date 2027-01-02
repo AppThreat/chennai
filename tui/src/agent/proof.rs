@@ -153,18 +153,22 @@ pub fn shown_by_data_flow(cwe: &str) -> bool {
 }
 
 impl Proof {
-    /// Take back a proof by data flow when the claimed weakness is not one that a flow can show.
+    /// Take back what a data flow says for or against a weakness that no flow can show.
     pub fn limit_to(mut self, cwe: Option<&str>) -> Self {
         if let Some(cwe) = cwe
             && self.kind == ProofKind::Dataflow
-            && self.state == ProofState::Proven
             && !shown_by_data_flow(cwe)
         {
+            let family = cwe_family(cwe);
+            self.reason = match self.state {
+                ProofState::Proven => format!("a path connects the claimed places, but a data flow does not show {family}"),
+                // A check that is missing is on no path, so this refutes nothing.
+                ProofState::Refuted | ProofState::Mismatch => {
+                    format!("the claimed path was not found, which says nothing here because a data flow does not show {family}")
+                }
+                _ => return self,
+            };
             self.state = ProofState::NotAssessed;
-            self.reason = format!(
-                "a path connects the claimed places, but a data flow does not show {}",
-                cwe_family(cwe)
-            );
         }
         self
     }
@@ -302,7 +306,16 @@ mod tests {
             let proof = proven().limit_to(Some(cwe));
             assert_eq!(proof.state, ProofState::NotAssessed, "{cwe}");
             assert!(proof.witness.is_some());
+            // That there is no path is no answer either.
+            let other = [path(("c", 1), ("d", 1))];
+            for paths in [&[][..], &other[..]] {
+                let proof = check(loc("a.py", 1), loc("a.py", 9), paths, true).limit_to(Some(cwe));
+                assert_eq!(proof.state, ProofState::NotAssessed, "{cwe}");
+                assert!(proof.reason.contains("says nothing"), "{}", proof.reason);
+            }
         }
+        let none = check(loc("a.py", 1), loc("a.py", 9), &[], true);
+        assert_eq!(none.limit_to(Some("CWE-78")).state, ProofState::Refuted);
     }
 
     #[test]

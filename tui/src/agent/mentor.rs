@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 pub const HELP: &str = "analysis_help";
 
-const TOPICS: [&str; 7] = ["start", "schema", "flows", "calls", "packages", "sinks", "fuzzing"];
+const TOPICS: [&str; 8] = ["start", "schema", "flows", "calls", "access", "packages", "sinks", "fuzzing"];
 
 /// The help, as a tool.
 pub fn help_tool() -> Value {
@@ -17,7 +17,7 @@ pub fn help_tool() -> Value {
         "name": HELP,
         "description": "Explains the analysis of this project and how to use it: start (what to ask in which order), \
 schema (the fields and tags of the slices and reports, and what they mean), flows (how to judge a path), calls (callers, \
-callees and guards), packages (the SBOM), sinks (what to look for at each kind of dangerous call, and an input that \
+callees and guards), access (a missing check of who may do something), packages (the SBOM), sinks (what to look for at each kind of dangerous call, and an input that \
 shows it), fuzzing (from a path to a harness). Call it before you search the text of the project.",
         "input_schema": {
             "type": "object",
@@ -221,7 +221,7 @@ fn start(source: Source) -> String {
     match source {
         Source::Slices => "The slices of `atom reachables` are all that is known here. Ask `code_facts` for a function or a file, and read the code only where it points.".into(),
         Source::None => schema(source),
-        Source::Atom => "1. atom_summary: languages, counts, entry points.\n2. atom_flows without arguments: the most important paths from untrusted input to a dangerous call.\n3. atom_trace_back at the call of one path: every check and change on the way, with its code.\n4. atom_controlflow with controlledBy: what has to be true to get there.\n5. atom_callgraph for who calls it, read_file for the few lines that decide.\n6. atom_package_uses and bom_query for what is of a package.\nA tool that gives nothing says that nothing is known, and not that it is safe.".into(),
+        Source::Atom => "1. atom_summary: languages, counts, entry points.\n2. atom_flows without arguments: the most important paths from untrusted input to a dangerous call.\n3. atom_trace_back at the call of one path: every check and change on the way, with its code.\n4. atom_controlflow with controlledBy: what has to be true to get there.\n5. atom_access_map for routes that lack a check their neighbours have: no flow shows that. The topic access says how.\n6. atom_callgraph for who calls it, read_file for the few lines that decide.\n7. atom_package_uses and bom_query for what is of a package.\nA tool that gives nothing says that nothing is known, and not that it is safe.".into(),
         _ => format!("1. {p}_summary: what the report holds.\n2. {p}_flows: the paths from input to a dangerous call, each with its id.\n3. {p}_callgraph with the name of a function: its callers decide whether the input is a stranger's.\n4. {p}_detail for one function, read_file for the few lines that decide.\n5. bom_query for the packages.\nA tool that gives nothing says that nothing is known, and not that it is safe."),
     }
 }
@@ -238,6 +238,13 @@ pub fn help(source: Source, input: &Value) -> Result<String, String> {
             Source::Atom => "atom_callsites finds where a function is called, atom_callgraph who calls a method (callers) and what it calls (callees), atom_controlflow with controlledBy the conditions of a call, atom_access_map the routes with their protections. Names are regular expressions for the short name, so `.*read.*` finds more than `read`. A function that is passed as a value can have no caller in the graph.".into(),
             _ => format!("{p}_callgraph takes a part of a name and shows the edges in both directions. Calls through an interface or a trait have one edge for each type that fits, which are more than really happen."),
         },
+        "access" => {
+            let first = match source {
+                Source::Atom => "atom_access_map lists the routes with what protects each. Start there",
+                _ => "List the entry points and what each checks before it acts",
+            };
+            format!("A check that is missing is on no path, so no flow can show or refute it. {first}, and compare neighbours: two routes for one kind of record should ask the same questions.\n- Is the caller known at all (CWE-306), allowed to do this (CWE-862, CWE-863), and is the record theirs (CWE-639)? These are three checks, and the last one is forgotten most.\n- Where does the id of the record come from, and does the query also name the signed-in user? An id that is hard to guess is no check.\n- Is the check in the handler, in a middleware, or in a router above it? Look at all three before you say that there is none, also at the order in which they are added.\n- Does the client say its own role, price or owner?\nName the route, the line that acts without the check, and the neighbour that has it. Say that in the reason, and give no flow expression as the proof.")
+        }
         "packages" => "The SBOM names each package with its version as a purl, such as pkg:npm/tar@6.1.0. bom_query finds them, and with an atom atom_package_uses says where the project uses one and which members. A known weakness of a package matters only when the project gets to the weak function with input of a stranger, so find the use, then the path to it. evidence_query has what other BOM tools found: cryptography, services, secrets.".into(),
         "sinks" => {
             let kind = input["kind"].as_str().filter(|k| !k.trim().is_empty());
