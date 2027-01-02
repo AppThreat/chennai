@@ -25,6 +25,8 @@ Go, Rust, C and C++ are built with their usual tools. JavaScript, and TypeScript
 | confirmed | It failed in each of three new processes, in the same way |
 | flaky | It failed in some of them |
 | not repeated | It failed once and not again |
+| not reviewed | Nobody has tried to disprove it yet |
+| upheld, refuted | What the review came to, for the attacker in question. A refuted result stays, as a low one |
 | not covered | A valid file was not read, so the run says nothing about the target |
 
 A confirmed result is a finding of the session, with the state proven. That says that the program fails on this input, and not that an attacker can send it, or can do more than make it fail. An input that the person's own tools made is not hostile. Say what you know about where the input comes from, and say when you do not know.
@@ -40,5 +42,7 @@ chennai fuzz targets /path/to/project
 chennai fuzz prepare parse-header --path /path/to/project --template
 chennai fuzz run parse-header --path /path/to/project --allow-fuzz --time 60
 chennai fuzz repeat fuzz-1a2b3c4d --path /path/to/project --allow-fuzz
+chennai fuzz hunt "what the person wants to know" --path /path/to/project --attacker insider
+chennai fuzz review --path /path/to/project
 chennai fuzz list --path /path/to/project
 ```

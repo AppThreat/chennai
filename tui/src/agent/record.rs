@@ -63,6 +63,10 @@ pub enum RefutationGround {
     TrustedInput,
     Duplicate,
     OutOfScope,
+    /// For a fuzz result: the harness uses the code as the project never does.
+    HarnessMisuse,
+    /// For a fuzz result: it is what the project says it does.
+    Intended,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

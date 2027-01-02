@@ -499,11 +499,18 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
         }
     }
     let layers = super::layers::find(&texts);
+    let hunt = super::hunt::kept(project);
     for target in &mut all {
         let bare = target.function.rsplit(['.', ':']).next().unwrap_or_default().to_string();
         if let Some(deep) = layers.get(&(target.file.clone(), bare)).filter(|_| target.existing.is_empty()) {
             target.score += 4;
             target.why.push(format!("it gets to {deep}, which calls itself for each thing that a name refers to and remembers none, so layers that refer to each other several times can multiply the work"));
+        }
+        let suspected = hunt.of(&target.file, &target.function).count();
+        if suspected > 0 {
+            // More than any sign in the text can add, since someone read the code for it.
+            target.score += 30 + suspected.min(5) as u32;
+            target.why.insert(0, format!("a hunter suspects {} here, which prepare makes cases of", super::words::many(suspected as u64, "defect")));
         }
         if let Some(known) = known::of(reach, &target.file, &target.function) {
             target.score += 6;

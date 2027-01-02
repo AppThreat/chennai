@@ -11,6 +11,7 @@
 //! and judges each failure in fresh processes ([`judge`]). What it found is kept as [`Run`].
 
 pub mod advisory;
+mod ask;
 pub mod client;
 pub mod container;
 pub mod deps;
@@ -21,7 +22,9 @@ pub mod judge;
 pub mod jars;
 pub mod known;
 pub mod languages;
+pub mod hunt;
 mod layers;
+pub mod refute;
 pub mod nuget;
 pub mod page;
 pub mod prepare;
@@ -129,6 +132,9 @@ pub struct Found {
     /// Whether the tool that owns the format accepts the file, by the word of who wrote the case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted: Option<bool>,
+    /// What came of trying to disprove it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<refute::Review>,
 }
 
 impl Found {
@@ -234,6 +240,15 @@ pub struct Run {
     pub notes: Vec<String>,
     /// Who wrote the harness: `chennai`, `model`, `person` or `project`.
     pub written_by: String,
+    /// Who the attacker is, in the words of the person, or nothing for an outsider.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub attacker: String,
+    /// What the person asked for, when they said it in their own words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request: String,
+    /// The run is over, and its results are being reviewed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviewing: bool,
 }
 
 impl Run {
@@ -246,6 +261,11 @@ impl Run {
         ids.dedup();
         ids.retain(|id| !fails(id) && !failed(id));
         ids
+    }
+
+    /// Whether a refuter is at work. One that was cut off says nothing for a long time.
+    pub fn is_reviewed_now(&self) -> bool {
+        self.reviewing && run::now() - self.updated < 15 * 60
     }
 
     pub fn confirmed(&self) -> impl Iterator<Item = &Found> {

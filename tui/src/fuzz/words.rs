@@ -1,6 +1,7 @@
 //! What every interface says about targets, runs and results, in one place so that they agree.
 
 use super::{Found, NOT_ALLOWED, Run, State, Verdict, store};
+use super::refute::Review;
 use super::targets::Target;
 use crate::agent::finding::Severity;
 use crate::agent::markdown::visible;
@@ -82,6 +83,26 @@ pub fn severity(found: &Found, untrusted: bool) -> Severity {
         "lost_result" if found.accepted == Some(false) => Severity::Info,
         "lost_result" | "difference" | "check" => Severity::Low,
         _ => Severity::Medium,
+    }
+}
+
+/// The severity of a result, by what its review says. Without one nothing is taken for granted.
+pub fn rated(found: &Found) -> Severity {
+    let least = severity(found, false);
+    match &found.review {
+        Some(review) if review.upheld() => severity(found, true),
+        Some(review) if review.refuted() && least != Severity::Info => Severity::Low,
+        _ => least,
+    }
+}
+
+/// What a review came to, in a few words.
+pub fn reviewed(review: &Review) -> String {
+    match (review.verdict, review.ground) {
+        (crate::agent::record::Verdict::Upheld, _) => "upheld".into(),
+        (crate::agent::record::Verdict::Refuted, Some(ground)) => format!("refuted: {}", crate::agent::markdown::ground_words(ground)),
+        (crate::agent::record::Verdict::Refuted, None) => "refuted".into(),
+        (crate::agent::record::Verdict::NotAssessed, _) => "reviewed without an answer".into(),
     }
 }
 
@@ -190,7 +211,17 @@ pub fn summary(run: &Run) -> String {
     match run.state {
         State::Done | State::Stopped if !run.covered() => "not covered".into(),
         State::Done | State::Stopped if confirmed + more == 0 => "no failure found".into(),
-        State::Done | State::Stopped => format!("{confirmed} confirmed{flaky}"),
+        State::Done | State::Stopped => {
+            let refuted = run.confirmed().filter(|f| f.review.as_ref().is_some_and(Review::refuted)).count();
+            let open = super::refute::open(run);
+            let refuted = if refuted > 0 { format!(", {refuted} refuted") } else { String::new() };
+            let open = match open {
+                0 => String::new(),
+                _ if run.reviewing => ", under review".into(),
+                open => format!(", {open} not reviewed"),
+            };
+            format!("{confirmed} confirmed{refuted}{open}{flaky}")
+        }
         State::Paused => format!("paused after {}", time(run.seconds)),
         State::Failed => "failed".into(),
         other => state(other).into(),
@@ -234,8 +265,25 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
         line(&format!("  The defect is in {package}, which is not part of this project. {}", dependency(package)));
     }
     line(&format!("  Again: {}", repeat_command(found)));
-    if found.verdict == Verdict::Confirmed {
-        line(&format!("  For its maintainers: chennai fuzz advisory {}", found.id));
+    match &found.review {
+        _ if found.verdict != Verdict::Confirmed => {}
+        None => line(&format!("  Not reviewed: nobody has tried to disprove it yet. A model does it with: chennai fuzz review {}", found.id)),
+        Some(review) => {
+            line(&format!("  Review: {}. {}", reviewed(review), review.reason));
+            line(&format!("  The attacker in question: {}.", review.attacker.trim_end_matches('.')));
+            if !review.entry.is_empty() {
+                line(&format!("  The input comes in at {}.", review.entry));
+            }
+            if review.refuted() {
+                line("  The failure itself was shown, so the result stays, as a low one. Read the reason and decide.");
+            }
+            if !review.against.is_empty() {
+                line(&format!("  Against the refutation: {}.", review.against.trim_end_matches('.')));
+            }
+            if !review.refuted() {
+                line(&format!("  For its maintainers: chennai fuzz advisory {}", found.id));
+            }
+        }
     }
     out
 }
@@ -294,6 +342,29 @@ pub fn run(project: &Path, run: &Run) -> String {
         let _ = writeln!(out, "\nGo on with: chennai fuzz resume {} --allow-fuzz", run.id);
     }
     let _ = writeln!(out, "\n{NOT_SAFE}");
+    out
+}
+
+/// What recon and the hunters said, for a person. `names` are the targets in the order to fuzz them.
+pub fn hunt(hunt: &super::hunt::Hunt, names: &[String]) -> String {
+    let mut out = format!("The attacker in question: {}.\n", super::refute::attacker(&hunt.attacker).trim_end_matches('.'));
+    if !hunt.entries.is_empty() {
+        out.push_str("\nWhere the input comes in:\n");
+    }
+    for entry in &hunt.entries {
+        let _ = writeln!(out, "  {}  {}", entry.place, entry.what);
+    }
+    let count = hunt.suspects.len() as u64;
+    let _ = writeln!(out, "\n{}. Nothing of it was run, so none is a result yet.", capital(&many(count, "suspected defect")));
+    for one in &hunt.suspects {
+        let _ = writeln!(out, "  {}  in {}\n    {}\n    Input: {}", one.place, one.function, one.defect, one.input);
+    }
+    for held in &hunt.held {
+        let _ = writeln!(out, "  Held: {held}");
+    }
+    if !names.is_empty() {
+        let _ = writeln!(out, "\nThe targets, the most promising first: {}", names.join(", "));
+    }
     out
 }
 

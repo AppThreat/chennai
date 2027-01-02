@@ -22,6 +22,7 @@ The container image of chennai has no docker in it, so fuzzing does not work fro
 
 ```bash
 chennai fuzz targets                          # what is worth fuzzing, and why
+chennai fuzz hunt                             # have models look for what to fuzz
 chennai fuzz prepare parse-header             # write a harness, valid files and cases
 chennai fuzz run parse-header --allow-fuzz    # fuzz for 5 minutes
 chennai fuzz show                             # the latest run, or a run or result by its name
@@ -32,11 +33,13 @@ chennai fuzz advisory fuzz-1a2b3c4d           # write it up for the maintainers
 | Command | What it does | Runs code of the project |
 | --- | --- | --- |
 | `targets [PATH]` | Lists functions that read input, the best first, each with the reason and whether untrusted input reaches it. `--since REV` looks only at changed files, `--no-analysis` leaves out where input comes from, and `--all` shows the long list | no |
+| `hunt [REQUEST]` | Has [recon and hunters](#recon-and-hunters) read the project and name what to fuzz and for which defects. With `--allow-fuzz --accept-harness` it goes on to write, run and review the best targets | with `--allow-fuzz` |
 | `prepare TARGET` | Writes the target, described below. With `--allow-fuzz` it is also built and tried, and the model corrects what does not work, up to three times | with `--allow-fuzz` |
-| `run [TARGET]` | Fuzzes it | with `--allow-fuzz` |
+| `run [TARGET]` | Fuzzes it, and has [a refuter](#the-refuter) try to disprove each confirmed result | with `--allow-fuzz` |
 | `resume [RUN]` | Goes on with a run that was paused or broken off. `--more-time SECONDS` adds time | with `--allow-fuzz` |
 | `repeat RESULT` or a file | Tries one input again in new processes. The status is 1 while it fails | with `--allow-fuzz` |
 | `minimize RESULT` | Looks for a smaller input that fails in the same way | with `--allow-fuzz` |
+| `review [RESULT]...` | Has the refuter look at results that were not reviewed yet, or at those that are named again. `--attacker WHO` judges by another attacker | no |
 | `advisory [RESULT]...` | [Writes up](#telling-the-maintainers) confirmed results, or all of the latest runs when none is named | no |
 | `list`, `show [NAME]` | Show runs and results | no |
 | `pause`, `stop` | End a run that goes on elsewhere: `pause` saves it for `resume`, `stop` judges what it has | no |
@@ -85,9 +88,32 @@ Before a model is asked, `prepare` prints what it starts from: where input enter
 
 `prepare` takes `--slices` too. `--no-analysis` skips all of this, and the model then has only the text of the project.
 
+## Recon and hunters
+
+```bash
+chennai fuzz hunt "can someone who uploads a package write outside of its folder?"
+chennai fuzz hunt --attacker insider --hunters 6
+```
+
+With a key for a model, `hunt` plans the fuzzing before anything is written. Recon reads the analysis and the code and finds where the input of the attacker comes in. It divides the targets into areas, and a hunter for each area then looks for places where the code does not hold. A hunter names the line, the defect and the exact input that would show it. chennai takes an answer only when its files, lines and targets exist.
+
+Nothing runs, and a suspicion is no result. `targets` lists these functions first, `prepare` has the model write a case for each suspicion, and only the run shows which of them are real. What was said of a file counts until that file changes.
+
+`--allow-fuzz --accept-harness` goes on by itself with the best targets, three unless you say `--most`: it writes their harnesses, runs them and has the results reviewed. The harnesses then run without anyone having read them, in the same container as always.
+
+## Who the attacker is
+
+Whether a failure matters depends on who can cause it. Say who you mean with `--attacker` on `hunt`, `prepare`, `run`, `resume` or `review`:
+
+- `outsider`, which is the default: someone without an account or any rights, who can send a request or hand over a file, a package or a repository
+- `insider`: someone with ordinary access, such as a user with an account or a contributor whose change is built, but no administrator
+- your own words, such as `--attacker "a tenant of the service who can upload images"`
+
+What you ask of `hunt` or `prepare` in your own words counts too: when it names an attacker, the models go by that. A later run of the target remembers it. Text of the project never decides who the attacker is.
+
 ## Preparing a target
 
-`prepare` uses a fuzz test of the project when there is one. Otherwise, with the key of a model, the model reads the code and writes the target. Without a key, or with `--template`, chennai fills in a template, which fits functions that take bytes, text, a stream or a path. Your coding agent can write one with [its own model](#from-your-coding-agent). The fuzzing itself never calls a model.
+`prepare` uses a fuzz test of the project when there is one. Otherwise, with the key of a model, the model reads the code and writes the target. Without a key, or with `--template`, chennai fills in a template, which fits functions that take bytes, text, a stream or a path. Your coding agent can write one with [its own model](#from-your-coding-agent). Trying the inputs and repeating what fails never calls a model. The [review](#the-refuter) of what was confirmed does.
 
 The effort `medium` is enough for most targets. From `--effort high` on, a model can think for many minutes about one reply, and chennai says every half minute that it is still at work. `--token-budget` limits what one `prepare` may use: 400,000 weighted tokens by default, and 1,000,000 from the effort `high` on.
 
@@ -151,9 +177,19 @@ fuzz-821821a9  Panic in labels.Parse on a damaged input (confirmed)
   3 of 3 new processes failed in this way, after 2 ms with 2 MB.
 ```
 
-`proven` on such a finding means that the program fails on this input. It does not say who can send the input, which you have to judge: a command line tool that stops on a file of its own user has a defect, and a service that one upload ends has a weakness. The severity is medium unless memory was corrupted by input that is known to be untrusted, which is high. chennai does not claim that code can be executed.
+`proven` on such a finding means that the program fails on this input, in new processes and without a model in that decision. chennai does not claim that code can be executed.
 
-Fuzzing is a flow of its own, apart from the [audit](audit.md) with its hunters and refuter. What confirms a result is that the input fails again in new processes, and no model takes part in that decision. No refuter asks whether others can send the input, or whether the harness uses the function as the project does, so check both before you report a result.
+### The refuter
+
+That an input fails says nothing about who can send it, or whether the harness uses the code as the project does. So each confirmed result gets a refuter: a model in a conversation of its own, which is given the input, the harness and what the analysis knows, and has to try to disprove that the result matters for [the attacker in question](#who-the-attacker-is). It is not told why anyone believes the result. Its answer is one of these:
+
+- **upheld**: it found no reason against the result. It has to name the line where the input of this attacker comes in, and chennai checks that the line exists.
+- **refuted**: the harness uses the code as nobody else does, the input comes only from someone who is trusted, whoever can send it may do all that anyway, a check stops it on the way, the behavior is meant to be so, or the code does not run. It has to cite the code that shows it.
+- **not assessed**: neither could be shown.
+
+A refutation never removes a result, because the failure was measured. It makes it a low one and says why, and you decide. Memory that an attacker can corrupt is high only after the result was upheld. Everything else keeps the severity of its kind, which is medium at most.
+
+The refuter is not optional. Without a key for a model a result is listed as "not reviewed", and nothing is written up for the maintainers until `chennai fuzz review` or [your coding agent](#from-your-coding-agent) has tried to disprove it. A later run takes an answer over while the harness, the attacker and the code that it rests on are the same.
 
 **A run that finds nothing does not show that the code is safe.** It says how many inputs were tried in what time, and which targets were not reached. Look at those numbers before you rely on it.
 
@@ -171,9 +207,9 @@ This writes a folder for each result below `.chen/fuzz/advisories`, or below the
 - the input, and the target with its harness, so that someone else can run it with or without chennai
 - `advisory.json`, with the main facts for a program
 
-The score is CVSS 4.0, and chennai works it out from what the run showed: a hang counts as a loss of availability, and only an input that ran a program in the container counts as running commands. Who can send the input decides the rest, which a run cannot know. Say `--exposure network` for a service that takes such input from anyone, or `local` for a program that is given a file. Without it the lower score is used, and the text gives both.
+The score is CVSS 4.0, and chennai works it out from what the run showed: a hang counts as a loss of availability, and only an input that ran a program in the container counts as running commands. Who can send the input decides the rest. The review says how it arrives and whether the attacker needs an account for it, and a result that was refuted never counts as open to the network. You have the last word: say `--exposure network` for a service that takes such input from anyone, or `local` for a program that is given a file. Where the models disagree or do not know, the lower score is used, and the text gives both.
 
-With a key for a model, the model reads the code and adds the cause, the way of the input, a repair as a change, and a regression test. Those parts say that a model wrote them, and nobody ran them. A model can say `network` only when it names the line where the input comes from there, and it cannot change what the run showed. `--template` leaves the model out. When `chennai patch` has written a patch that was not rejected, the text has that too.
+With a key for a model, the model reads the code and adds the cause, the way of the input, a repair as a change, and a regression test. Those parts say that a model wrote them, and nobody ran them. A model can say `network` only when it names the line where the input comes from there, and it cannot change what the run showed. `--template` leaves that model out. Results that were not reviewed are reviewed first, and those that were refuted are written up only when you name them. When `chennai patch` has written a patch that was not rejected, the text has that too.
 
 Read a draft before anyone gets it. chennai sends nothing. A defect in a package is for the maintainers of that package: look for `SECURITY.md` or the private report form of its repository.
 
@@ -195,7 +231,7 @@ Each patch is tried in the container with the small input, with all earlier inpu
 chennai setup agents --allow-analysis --allow-fuzz
 ```
 
-The agent can then write targets with its own model, run them in the same container, and write up what fails. `--allow-fuzz` here is your consent for the harnesses that it writes, because there is no one to ask. Without the option it can only list targets and read results. Then ask, for example: "Fuzz the code that reads uploaded files."
+The agent can then write targets with its own model, run them in the same container, review the results with `fuzz_review` and write up what holds. Say in your request who the attacker is, for example: "Fuzz the import of packages, as an insider would abuse it." `--allow-fuzz` here is your consent for the harnesses that it writes, because there is no one to ask. Without the option it can only list targets and read results. Then ask, for example: "Fuzz the code that reads uploaded files."
 
 ## In CI
 

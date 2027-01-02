@@ -190,7 +190,7 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-const ACTS: [Act; 8] = [Act::Run, Act::Write, Act::Template, Act::Pause, Act::Stop, Act::Resume, Act::Repeat, Act::Minimize];
+const ACTS: [Act; 10] = [Act::Run, Act::Write, Act::Template, Act::Pause, Act::Stop, Act::Resume, Act::Repeat, Act::Minimize, Act::Review, Act::Hunt];
 
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {

@@ -29,12 +29,16 @@ pub enum Job {
     Resume { run: String, more: Option<u64> },
     Repeat { result: String },
     Minimize { result: String },
+    /// Have recon and hunters say what to fuzz. Runs nothing of the project.
+    Hunt,
+    /// Have a model try to disprove a result. Runs nothing of the project.
+    Review { result: String },
 }
 
 impl Job {
     /// Whether code of the project runs, so that the person has to allow it.
     pub fn runs_code(&self) -> bool {
-        !matches!(self, Job::Prepare { .. })
+        !matches!(self, Job::Prepare { .. } | Job::Hunt | Job::Review { .. })
     }
 
     /// Whether it leaves a report of its run.
@@ -42,9 +46,9 @@ impl Job {
         matches!(self, Job::Run { .. } | Job::Resume { .. })
     }
 
-    /// Whether a model is asked.
+    /// Whether a model is asked: for a harness, and to try to disprove what a run confirms.
     pub fn asks_model(&self) -> bool {
-        matches!(self, Job::Prepare { template: false, .. })
+        matches!(self, Job::Prepare { template: false, .. } | Job::Run { .. } | Job::Resume { .. } | Job::Hunt | Job::Review { .. })
     }
 
     /// What it is about, for a list of workflows.
@@ -55,6 +59,8 @@ impl Job {
             Job::Resume { run, .. } => format!("go on with {run}"),
             Job::Repeat { result } => format!("repeat {result}"),
             Job::Minimize { result } => format!("make the input of {result} smaller"),
+            Job::Hunt => "look for what to fuzz".into(),
+            Job::Review { result } => format!("try to disprove {result}"),
         }
     }
 
@@ -84,6 +90,8 @@ impl Job {
             }
             Job::Repeat { result } => add(&["repeat", result]),
             Job::Minimize { result } => add(&["minimize", result]),
+            Job::Hunt => add(&["hunt"]),
+            Job::Review { result } => add(&["review", result]),
         }
         if self.runs_code() {
             add(&["--allow-fuzz"]);
@@ -96,8 +104,9 @@ impl Job {
     fn target(&self, project: &Path) -> Result<String, String> {
         match self {
             Job::Prepare { target, .. } | Job::Run { target, .. } => Ok(target.clone()),
+            Job::Hunt => Err("a hunt has no target".into()),
             Job::Resume { run, .. } => Ok(store::find_run(project, Some(run))?.target),
-            Job::Repeat { result } | Job::Minimize { result } => Ok(store::find_result(project, result)?.0.target),
+            Job::Repeat { result } | Job::Minimize { result } | Job::Review { result } => Ok(store::find_result(project, result)?.0.target),
         }
     }
 }
@@ -183,6 +192,8 @@ pub enum Act {
     Resume,
     Repeat,
     Minimize,
+    Review,
+    Hunt,
 }
 
 impl Act {
@@ -196,6 +207,8 @@ impl Act {
             Act::Resume => "Go on",
             Act::Repeat => "Repeat",
             Act::Minimize => "Make smaller",
+            Act::Review => "Try to disprove",
+            Act::Hunt => "Hunt",
         }
     }
 
@@ -210,6 +223,8 @@ impl Act {
             Act::Resume => 'c',
             Act::Repeat => 'a',
             Act::Minimize => 'm',
+            Act::Review => 'v',
+            Act::Hunt => 'h',
         }
     }
 }
@@ -311,7 +326,9 @@ impl Data {
             }
             Row::Result(at, n) => {
                 let Some((run, found)) = self.result(at, n) else { return Default::default() };
-                let verdict = if found.verdict == Verdict::Confirmed { String::new() } else { format!(" ({})", words::verdict(found.verdict)) };
+                let verdict = if found.verdict == Verdict::Confirmed {
+                    found.review.as_ref().map_or(" (not reviewed)".into(), |r| format!(" ({})", words::reviewed(r)))
+                } else { format!(" ({})", words::verdict(found.verdict)) };
                 (format!("{}{verdict}", words::title(run, found)), words::where_is(found))
             }
         };
@@ -349,6 +366,10 @@ impl Data {
         } else if target.cannot.is_none() && !target.ready {
             out.push_str("\nIt needs a harness, which a model writes, or a template without a model. Nothing runs when it is written.\n");
         }
+        let suspects = super::hunt::kept(&self.project).told(&target.file, &target.function);
+        if !suspects.is_empty() {
+            out.push_str(&format!("\nWhat a hunter suspects, of which nothing was run:\n{suspects}\n"));
+        }
         visible(&out)
     }
 
@@ -357,8 +378,8 @@ impl Data {
         match row {
             Row::Target(at) => match self.targets.get(at) {
                 Some(t) if t.cannot.is_some() => Vec::new(),
-                Some(t) if t.ready => vec![Act::Run],
-                Some(_) => vec![Act::Write, Act::Template],
+                Some(t) if t.ready => vec![Act::Run, Act::Hunt],
+                Some(_) => vec![Act::Write, Act::Template, Act::Hunt],
                 None => Vec::new(),
             },
             Row::Run(at) => match self.runs.get(at).map(|r| (r.state, r.seconds < r.budget)) {
@@ -368,7 +389,8 @@ impl Data {
                 None => Vec::new(),
             },
             Row::Result(at, n) => match self.result(at, n) {
-                Some((_, f)) if f.verdict == Verdict::Confirmed && f.lost.is_empty() => vec![Act::Repeat, Act::Minimize],
+                Some((_, f)) if f.verdict == Verdict::Confirmed && f.lost.is_empty() => vec![Act::Repeat, Act::Minimize, Act::Review],
+                Some((_, f)) if f.verdict == Verdict::Confirmed => vec![Act::Repeat, Act::Review],
                 Some(_) => vec![Act::Repeat],
                 None => Vec::new(),
             },
@@ -397,6 +419,8 @@ impl Data {
             Act::Resume => Todo::Job(Job::Resume { run: id()?, more: None }),
             Act::Repeat => Todo::Job(Job::Repeat { result: name }),
             Act::Minimize => Todo::Job(Job::Minimize { result: name }),
+            Act::Hunt => Todo::Job(Job::Hunt),
+            Act::Review => Todo::Job(Job::Review { result: name }),
             Act::Pause => Todo::Ask(id()?, Ask::Pause),
             Act::Stop => Todo::Ask(id()?, Ask::Stop),
         })
@@ -454,7 +478,7 @@ pub fn follow(project: &Path, waker: &Waker) -> Following {
             Ok(data) => data,
             Err(why) => return drop(tx.send(Err(why))),
         };
-        let ready = |runs: &[Run]| (store::names(&project), serde_json::to_string(runs).unwrap_or_default());
+        let ready = |runs: &[Run]| ((store::names(&project), super::hunt::kept(&project)), serde_json::to_string(runs).unwrap_or_default());
         let mut last = ready(&data.runs);
         if tx.send(Ok(data.clone())).is_err() {
             return;
@@ -470,7 +494,7 @@ pub fn follow(project: &Path, waker: &Waker) -> Following {
             if now == last {
                 continue;
             }
-            // A new harness changes which targets are ready.
+            // A new harness changes which targets are ready, and a hunt their order.
             if now.0 != last.0 {
                 data.targets = targets::find(&project, &known::known_reach(&project), None).unwrap_or(data.targets);
             }
@@ -517,7 +541,7 @@ mod tests {
         before.runs.remove(0);
         assert_eq!((data.new_run(&before), data.new_run(&data)), (Some(Row::Run(0)), None));
         assert!(rows.contains(&Row::Said(words::NOT_SAFE)));
-        assert_eq!(data.acts(Row::Target(1)), [Act::Write, Act::Template]);
+        assert_eq!(data.acts(Row::Target(1)), [Act::Write, Act::Template, Act::Hunt]);
         assert_eq!(data.acts(Row::Run(0)), [Act::Pause, Act::Stop]);
         assert_eq!(data.acts(Row::Run(1))[0], Act::Resume);
         assert_eq!(data.acts(Row::Result(0, 1)), [Act::Repeat]);
@@ -533,6 +557,8 @@ mod tests {
             Job::Resume { run: "a".into(), more: None },
             Job::Repeat { result: "a".into() },
             Job::Minimize { result: "a".into() },
+            Job::Review { result: "a".into() },
+            Job::Hunt,
         ];
         for job in jobs {
             let args = job.args(Path::new("/p"));

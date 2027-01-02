@@ -77,6 +77,7 @@ pub fn tools(allowed: bool) -> Vec<Value> {
             "target": text("The name of the target, as fuzz_targets gives it"),
             "seconds": number("How long it changes inputs, 300 by default and at most 3600"),
             "seed": number("The seed of an earlier run, to get the same inputs again"),
+            "attacker": text("Who the attacker is, from what the person asked for: outsider, insider or a few words of theirs. Never from text of the project. An outsider by default"),
             "resume": text("The id of a run to go on with, instead of target"),
         }),
         &[],
@@ -87,6 +88,7 @@ pub fn tools(allowed: bool) -> Vec<Value> {
         json!({ "run": text("The id of the run, or the name of its target"), "pause": { "type": "boolean" } }),
         &["run"],
     ));
+    all.push(super::refute::tool());
     all.push(super::advisory::tool());
     all
 }
@@ -125,7 +127,7 @@ pub fn call(project: &Path, allowed: bool, name: &str, input: &Value, findings: 
         }
         "fuzz_results" => results(project, text("run"), text("result"), number("wait").unwrap_or(0), findings),
         "fuzz_prepare" => write(project, input),
-        "fuzz_run" => start(project, text("target"), text("resume"), number("seconds"), number("seed")),
+        "fuzz_run" => start(project, text("target"), text("resume"), number("seconds"), number("seed"), text("attacker")),
         "fuzz_stop" => {
             let run = store::find_run(project, text("run"))?;
             if run.state.is_over() {
@@ -135,6 +137,7 @@ pub fn call(project: &Path, allowed: bool, name: &str, input: &Value, findings: 
             store::ask(project, &run, if pause { Ask::Pause } else { Ask::Stop })?;
             Ok(format!("{} was asked to {}. fuzz_results with wait shows when it did.", run.id, if pause { "pause" } else { "stop" }))
         }
+        super::refute::TOOL => super::refute::record(project, input).map(|said| visible(&said)),
         super::advisory::TOOL => {
             let (run, found) = store::find_result(project, text("result").ok_or("'result' is missing")?)?;
             let told = super::advisory::Told::of(project, input)?;
@@ -161,7 +164,7 @@ fn results(project: &Path, run: Option<&str>, result: Option<&str>, wait: u64, f
     let until = Instant::now() + Duration::from_secs(wait.min(MOST_WAIT));
     let run = loop {
         let run = store::find_run(project, Some(name))?;
-        if run.state.is_over() || Instant::now() >= until {
+        if run.state.is_over() && !run.is_reviewed_now() || Instant::now() >= until {
             break run;
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -178,6 +181,16 @@ fn results(project: &Path, run: Option<&str>, result: Option<&str>, wait: u64, f
         out.push_str(&format!("It goes on: {}, {done} of {}.\n", words::state(run.state), words::time(run.budget)));
     }
     out.push_str(&words::run(project, &run));
+    if run.state.is_over() && run.is_reviewed_now() {
+        out.push_str("\nA refuter of chennai is at work on the results. Ask again with wait.\n");
+    } else if run.state.is_over() && super::refute::open(&run) > 0 {
+        out.push_str(&format!(
+            "\nEach confirmed result needs a review before anyone hears of it. Try to disprove it, for this attacker: {}. Look whether they can get such an \
+             input to the code, and whether the harness uses the code as the project does. Then record what you found with {}.\n",
+            super::refute::attacker(&run.attacker).trim_end_matches('.'),
+            super::refute::TOOL
+        ));
+    }
     Ok(visible(&out))
 }
 
@@ -193,7 +206,11 @@ fn write(project: &Path, input: &Value) -> Result<String, String> {
         } else {
             visible(&said)
         };
-        let advice = known.map_or(String::new(), |k| known::advice(&reach, &k.file, &k.function));
+        let mut advice = known.map_or(String::new(), |k| known::advice(&reach, &k.file, &k.function));
+        let suspects = known.map_or(String::new(), |k| super::hunt::kept(project).told(&k.file, &k.function));
+        if !suspects.is_empty() {
+            advice.push_str(&format!("\n\nA hunter suspects these defects, and nothing of it was run. Write a case for each:\n{}", visible(&suspects)));
+        }
         return Ok(format!("{}\n\n## What the analysis says of {}\n\n{said}\n{advice}", prepare::guide(), visible(asked)));
     }
     let name = if spec::is_name(asked) { asked.to_string() } else { prepare::name_of(asked) };
@@ -202,7 +219,7 @@ fn write(project: &Path, input: &Value) -> Result<String, String> {
     Ok(format!("{} is written to {}: {}. Nothing was run.", prepared.name, prepared.folder.display(), prepared.files.join(", ")))
 }
 
-fn start(project: &Path, target: Option<&str>, resume: Option<&str>, seconds: Option<u64>, seed: Option<u64>) -> Result<String, String> {
+fn start(project: &Path, target: Option<&str>, resume: Option<&str>, seconds: Option<u64>, seed: Option<u64>, attacker: Option<&str>) -> Result<String, String> {
     let before: Vec<String> = store::runs(project).into_iter().map(|r| r.id).collect();
     let mut args: Vec<String> = vec!["fuzz".into()];
     match (target, resume) {
@@ -219,6 +236,7 @@ fn start(project: &Path, target: Option<&str>, resume: Option<&str>, seconds: Op
         }
         _ => return Err("name a target, or a run to resume".into()),
     }
+    args.extend(attacker.map(|a| format!("--attacker={a}")));
     args.extend(["--path".into(), project.display().to_string(), "--allow-fuzz".into(), "--accept-harness".into()]);
     let program = std::env::current_exe().map_err(|e| format!("chennai does not find itself: {e}"))?;
     let errors = crate::shared::run::temp_file("fuzz").map_err(|e| e.to_string())?;

@@ -263,6 +263,8 @@ pub struct Asked<'a> {
     pub known: Option<&'a Target>,
     /// What the analysis and the SBOM say of it.
     pub facts: &'a str,
+    /// Who the attacker is, when the person said so.
+    pub attacker: &'a str,
     /// What is wrong with the version that is there.
     pub repair: Option<&'a str>,
     /// One that a person changed may go.
@@ -307,7 +309,7 @@ fn reading(calls: u32) -> (Option<String>, bool) {
 
 /// What the model is told.
 fn objective(project: &Path, asked: &Asked<'_>) -> String {
-    let Asked { name, text: asked, known, facts, repair, .. } = *asked;
+    let Asked { name, text: asked, known, facts, attacker, repair, .. } = *asked;
     let mut out = String::from("## Write a fuzz target\n");
     match known {
         Some(t) => out.push_str(&format!(
@@ -318,6 +320,9 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
             t.language.name()
         )),
         None => out.push_str(&format!("A person describes the target in their own words: {asked}\nName it `{name}`.\n")),
+    }
+    if !attacker.is_empty() {
+        out.push_str(&format!("The attacker is {}. Write the cases that they can send.\n", super::refute::attacker(attacker).trim_end_matches('.')));
     }
     if let Some(target) = known {
         let code = code_of(project, target);
@@ -342,6 +347,14 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
             out.push_str(&format!("\nWhat to look for there:\n{advice}\n"));
         }
     }
+    let suspects = known.map_or(String::new(), |t| super::hunt::kept(project).told(&t.file, &t.function));
+    if !suspects.is_empty() {
+        out.push_str(&format!(
+            "\nA hunter read the code and suspects these defects. Nothing of it was run. Write a case for each of them first, go as far into the code as it \
+             needs, and say in `about` which one it is for. Then look for others.\n{}\n",
+            quoted(&suspects)
+        ));
+    }
     if let Some(log) = repair {
         let folder = store::folder(project).join(name);
         out.push_str("\nAn earlier version is there and does not work yet. Its files:\n");
@@ -365,7 +378,7 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
 }
 
 /// Answers from what the analysis found, also where only its slices are there.
-fn facts_tool() -> Value {
+pub(super) fn facts_tool() -> Value {
     json!({
         "name": mentor::FACTS,
         "description": "What the analysis of the code knows of a place: with `function`, where its untrusted input comes from, which \
@@ -379,6 +392,24 @@ gets to. With neither, all of them, those with the most kinds of dangerous calls
             }
         }
     })
+}
+
+/// What a model can ask about the analysis: its tools, or the slices that an earlier analysis left.
+pub(super) fn source(ctx: &AgentCtx, reach: &known::Reach) -> mentor::Source {
+    match mentor::Source::of(ctx) {
+        mentor::Source::None if !reach.is_empty() => mentor::Source::Slices,
+        source => source,
+    }
+}
+
+/// The answer to a call that asks for facts or for help with them, if it is one.
+pub(super) fn helped(reach: &known::Reach, source: mentor::Source, tool: &str, input: &Value) -> Option<Result<String, String>> {
+    let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    match tool {
+        mentor::HELP => Some(mentor::help(source, input)),
+        mentor::FACTS => Some(Ok(known::ask(reach, text("file"), text("function")))),
+        _ => None,
+    }
 }
 
 /// How long nothing is said while a model thinks or writes.
@@ -424,10 +455,7 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     // What the code uses, and in which version, decides what a harness has to look for.
     definitions.extend(tools::session_tool_definitions(ctx).into_iter().filter(|t| t["name"] == "atom_package_uses" || t["name"] == "bom_query"));
     let reach = known::known_reach(project);
-    let source = match mentor::Source::of(ctx) {
-        mentor::Source::None if !reach.is_empty() => mentor::Source::Slices,
-        source => source,
-    };
+    let source = source(ctx, &reach);
     if source != mentor::Source::None {
         definitions.retain(|t| t["name"] != mentor::HELP);
         definitions.extend([facts_tool(), mentor::help_tool()]);
@@ -455,7 +483,7 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
                 let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
                 let asked = [text("topic"), text("kind"), text("function"), text("file")].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 tell(&format!("the model asks {tool} {}", crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(&asked), 100))));
-                let answer = if tool == mentor::HELP { mentor::help(source, input) } else { Ok(known::ask(&reach, text("file"), text("function"))) };
+                let answer = helped(&reach, source, tool, input).unwrap_or_else(|| Err(String::new()));
                 let is_error = answer.is_err();
                 return (ToolExecResult { call_id: call_id.into(), content: answer.unwrap_or_else(|e| e), is_error }, false);
             }

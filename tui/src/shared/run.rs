@@ -598,7 +598,7 @@ impl Launch {
 
     /// chennai itself at `program`, which runs a command of its own. It applies the sandbox to what
     /// it starts, so it is not wrapped, and it gets the environment as it is.
-    pub(crate) fn itself(program: &Path) -> Self {
+    pub fn itself(program: &Path) -> Self {
         let mut launch = Launch::new(Tool::Git, program);
         launch.itself = true;
         if let Some(work) = places::work_dir() {

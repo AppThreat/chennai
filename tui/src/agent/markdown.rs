@@ -284,7 +284,7 @@ pub fn review_words(f: &Finding) -> String {
     }
 }
 
-fn ground_words(ground: RefutationGround) -> &'static str {
+pub(crate) fn ground_words(ground: RefutationGround) -> &'static str {
     match ground {
         RefutationGround::Sanitized => "the input is sanitized",
         RefutationGround::Authorized => "access is checked",
@@ -293,6 +293,8 @@ fn ground_words(ground: RefutationGround) -> &'static str {
         RefutationGround::TrustedInput => "the input is trusted",
         RefutationGround::Duplicate => "duplicate",
         RefutationGround::OutOfScope => "out of scope",
+        RefutationGround::HarnessMisuse => "the harness uses the code as the project does not",
+        RefutationGround::Intended => "it is meant to be so",
     }
 }
 

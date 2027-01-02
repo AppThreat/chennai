@@ -51,6 +51,9 @@ pub fn check(ctx: &AgentCtx, finding: &Finding, others: &[Finding], review: &Rev
         reports: ctx.reports_dir.as_deref(),
         finding,
     };
+    if finding.origin == Some(super::finding::Origin::Fuzz) {
+        return GroundCheck::unverified("the failure was shown by running the code, so a person decides whether the reason holds");
+    }
     let shown = match review.ground {
         Some(RefutationGround::Sanitized) => checker.sanitized(),
         Some(RefutationGround::Authorized) => checker.authorized(),
@@ -66,6 +69,7 @@ pub fn check(ctx: &AgentCtx, finding: &Finding, others: &[Finding], review: &Rev
         Some(RefutationGround::OutOfScope) => {
             Err("only a rule of the threat model can put code out of scope, and none covers this place".into())
         }
+        Some(RefutationGround::HarnessMisuse | RefutationGround::Intended) => Err("it is a ground for fuzz results only".into()),
         None => Err("the refutation names no ground".into()),
     };
     match shown {

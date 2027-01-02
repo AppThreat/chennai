@@ -425,6 +425,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Fuzz, &[on('c')], Action::Fuzz(Act::Resume), "Go on with a paused run, after a question"),
     bind(Context::Fuzz, &[on('a')], Action::Fuzz(Act::Repeat), "Try the input of a result again, after a question"),
     bind(Context::Fuzz, &[on('m')], Action::Fuzz(Act::Minimize), "Make the input of a result smaller, after a question"),
+    bind(Context::Fuzz, &[on('v')], Action::Fuzz(Act::Review), "Have a model try to disprove a result"),
+    bind(Context::Fuzz, &[on('h')], Action::Fuzz(Act::Hunt), "Have recon and hunters look for what to fuzz, which runs nothing"),
     bind(Context::Fuzz, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
     bind(Context::Fuzz, &[on('?')], Action::Help, "Show this overview of the keys"),
     bind(Context::Fuzz, &[ESC, on('q')], Action::Leave, "Close the page; runs go on"),

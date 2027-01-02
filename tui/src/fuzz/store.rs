@@ -252,6 +252,22 @@ pub fn accept(target: &Target) -> Result<(), String> {
     seal::write(&path, &note.to_string())
 }
 
+const REQUEST: &str = "request.json";
+
+/// Keep who the attacker is and what was asked for, as the person said it when the target was written. It is
+/// not part of the target, whose files can come from the project.
+pub fn keep_request(project: &Path, name: &str, attacker: &str, text: &str) -> Result<(), String> {
+    let note = serde_json::json!({ "attacker": attacker, "text": text });
+    seal::write(&folder(project).join(name).join(REQUEST), &note.to_string())
+}
+
+/// What [`keep_request`] kept: the attacker and the request.
+pub fn request(project: &Path, name: &str) -> (String, String) {
+    let note = seal::read(&folder(project).join(name).join(REQUEST)).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
+    let text = |key: &str| note[key].as_str().unwrap_or_default().to_string();
+    (text("attacker"), text("text"))
+}
+
 /// The targets that are ready to run, by name.
 pub fn names(project: &Path) -> Vec<String> {
     let mut names: Vec<String> = [committed(project), folder(project)]

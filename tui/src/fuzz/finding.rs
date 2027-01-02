@@ -68,6 +68,9 @@ pub fn finding(project: &Path, run: &Run, found: &Found) -> Finding {
         Some(known) => format!("The analysis of the code says of the function: {}. Whether this input gets there unchanged was not shown.", known.how),
         None => "Whether others can send such an input to the project was not shown.".to_string(),
     });
+    if found.review.is_none() {
+        reason.push_str(" Nobody has tried to disprove it yet.");
+    }
     let steps: Vec<FlowStep> = found
         .stack
         .iter()
@@ -82,8 +85,8 @@ pub fn finding(project: &Path, run: &Run, found: &Found) -> Finding {
         id: String::new(),
         fingerprint: String::new(),
         title: words::title(run, found),
-        // Whether input of others arrives is not shown by a harness, so it is not claimed.
-        severity: words::severity(found, false),
+        // A harness does not show whether input of others arrives. That is the question of the review.
+        severity: words::rated(found),
         cwe: Some(found.cwe.clone()),
         confidence: Confidence::Confirmed,
         asserted: false,
@@ -108,7 +111,7 @@ pub fn finding(project: &Path, run: &Run, found: &Found) -> Finding {
         grounded_by: Some(format!("the fuzz target {}", run.target)),
         origin: Some(Origin::Fuzz),
         remediation: Some(remediation(found)),
-        review: None,
+        review: found.review.as_ref().map(super::refute::Review::of_finding),
         reproduction: Some(Reproduction {
             state: ReproductionState::Reproduced,
             reason: format!("the input made the program fail in {again} of {times} new processes, in a container without a network"),

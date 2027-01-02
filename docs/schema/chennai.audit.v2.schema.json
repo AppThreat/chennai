@@ -1069,6 +1069,8 @@
             "trusted_input",
             "duplicate",
             "out_of_scope",
+            "harness_misuse",
+            "intended",
             null
           ]
         },

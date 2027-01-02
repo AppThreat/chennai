@@ -132,6 +132,7 @@ impl Candidate {
             output: start_of(&self.output),
             lost: self.lost.clone(),
             accepted: self.accepted,
+            review: None,
         }
     }
 }

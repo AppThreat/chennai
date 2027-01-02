@@ -1222,6 +1222,52 @@ pub enum FuzzCommand {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Have models read the project and say what to fuzz: recon maps where the attacker's input comes in, and
+    /// hunters name the places that they suspect, each with the input that would show it. Nothing runs.
+    ///
+    /// `prepare` makes cases of what they suspect, and `targets` lists those functions first. With --allow-fuzz
+    /// and --accept-harness it goes on by itself: it writes the targets, runs them and has each result reviewed.
+    Hunt {
+        /// What you want to know, in your own words, such as "can a tenant of the service read files of others?".
+        request: Option<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// Who the attacker is: outsider, insider, or your own words.
+        #[arg(long, value_name = "WHO")]
+        attacker: Option<String>,
+        /// The most areas, each with a hunter of its own.
+        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=12))]
+        hunters: u8,
+        /// Go on with the best targets: write their harnesses, build and run them.
+        #[arg(long, default_value_t = false, requires = "accept_harness")]
+        allow_fuzz: bool,
+        /// Let the harnesses that the model writes run without reading them first.
+        #[arg(long, default_value_t = false, requires = "allow_fuzz")]
+        accept_harness: bool,
+        /// How many targets to go on with.
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=50))]
+        most: u8,
+        /// Seconds to spend on the inputs of each target.
+        #[arg(long, value_name = "SECONDS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=604_800))]
+        time: u64,
+        /// The container image, which is pulled when it is not there.
+        #[arg(long, value_name = "IMAGE", requires = "allow_fuzz")]
+        image: Option<String>,
+        /// Do not analyze the code first.
+        #[arg(long, default_value_t = false)]
+        no_analysis: bool,
+        /// Slices that `atom reachables` made of this project, instead of an analysis.
+        #[arg(long, value_name = "FILE", conflicts_with = "no_analysis")]
+        slices: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        #[command(flatten)]
+        model: FuzzModel,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Write the harness of a target, with valid files and files with suspected defects. Nothing of the
     /// project runs without --allow-fuzz.
     ///
@@ -1268,6 +1314,9 @@ pub enum FuzzCommand {
         /// Replace a target that a person wrote or changed.
         #[arg(long, default_value_t = false)]
         replace: bool,
+        /// Who the attacker is: outsider, insider, or your own words. Runs of the target judge by it too.
+        #[arg(long, value_name = "WHO")]
+        attacker: Option<String>,
         #[command(flatten)]
         model: FuzzModel,
         #[arg(long, default_value_t = false)]
@@ -1275,14 +1324,22 @@ pub enum FuzzCommand {
     },
     /// Fuzz a target: read the valid files, try the cases, change inputs until the time is up, and judge
     /// what fails.
+    ///
+    /// With a key for a model, a refuter then tries to disprove each confirmed result.
     Run {
         /// The target (default: the only one, or the first that is ready).
         target: Option<String>,
         /// Project directory (default: cwd).
         #[arg(long, default_value = ".")]
         path: PathBuf,
+        /// Who the attacker is: outsider, insider, or your own words, such as "a tenant of the service". The
+        /// review of each result judges by it.
+        #[arg(long, value_name = "WHO")]
+        attacker: Option<String>,
         #[command(flatten)]
         options: FuzzRun,
+        #[command(flatten)]
+        model: FuzzModel,
     },
     /// Go on with a run that was paused or broken off.
     Resume {
@@ -1291,8 +1348,14 @@ pub enum FuzzCommand {
         /// Project directory (default: cwd).
         #[arg(long, default_value = ".")]
         path: PathBuf,
+        /// Who the attacker is: outsider, insider, or your own words, such as "a tenant of the service". The
+        /// review of each result judges by it.
+        #[arg(long, value_name = "WHO")]
+        attacker: Option<String>,
         #[command(flatten)]
         options: FuzzRun,
+        #[command(flatten)]
+        model: FuzzModel,
     },
     /// Try one input again: that of a result, or a file. Ends with status 1 while it fails.
     Repeat {
@@ -1322,6 +1385,25 @@ pub enum FuzzCommand {
         path: PathBuf,
         #[command(flatten)]
         options: FuzzRun,
+    },
+    /// Have a model try to disprove confirmed results: whether the attacker can cause them, and whether the
+    /// harness uses the code as the project does. Nothing runs.
+    ///
+    /// A run does this by itself when there is a key for a model. Use it for results that were not reviewed
+    /// yet, or to judge by another attacker.
+    Review {
+        /// The ids of results (default: those of the latest run of each target that were not reviewed).
+        results: Vec<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// Who the attacker is: outsider, insider, or your own words (default: that of the run).
+        #[arg(long, value_name = "WHO")]
+        attacker: Option<String>,
+        #[command(flatten)]
+        model: FuzzModel,
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
     /// List the runs.
     List {
@@ -1432,7 +1514,7 @@ pub struct FuzzRun {
     pub json: bool,
 }
 
-/// The model that writes a harness.
+/// The model that writes a harness, reviews results and explains them.
 #[derive(clap::Args, Debug)]
 pub struct FuzzModel {
     /// The most weighted tokens the model may use. 400000 without it, and 1000000 from the effort high on.

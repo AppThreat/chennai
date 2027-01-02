@@ -37,7 +37,44 @@ fn command(project: &Path, args: &[&str]) -> Command {
     command.arg("fuzz").args(args).current_dir(project).stdin(Stdio::null());
     // Builds are kept in the cache of the user otherwise.
     command.env("CHENNAI_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache"));
+    // No model reviews what a test finds, unless the test brings one.
+    for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CHENNAI_MODEL"] {
+        command.env_remove(name);
+    }
     command
+}
+
+/// A model that answers every request with one call of a tool.
+fn model(tool: &str, input: &Value) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let events = [
+        serde_json::json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+        serde_json::json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t", "name": tool, "input": {}}}),
+        serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": input.to_string()}}),
+        serde_json::json!({"type": "content_block_stop", "index": 0}),
+        serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 1}}),
+        serde_json::json!({"type": "message_stop"}),
+    ];
+    let body: String = events.iter().map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap())).collect();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let (mut read, mut piece) = (Vec::new(), [0; 8192]);
+            while let Ok(n @ 1..) = stream.read(&mut piece) {
+                read.extend_from_slice(&piece[..n]);
+                let text = String::from_utf8_lossy(&read);
+                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok());
+                if length.is_none_or(|length: usize| body.len() >= length) {
+                    break;
+                }
+            }
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes())).ok();
+        }
+    });
+    url
 }
 
 fn fuzz(project: &Path, args: &[&str]) -> Output {
@@ -482,6 +519,34 @@ fn a_reader_gets_the_name_of_its_file() {
     assert!(found["minimized"].is_string(), "{found}");
     let again = fuzz(project.path(), &["repeat", found["id"].as_str().unwrap(), "--allow-fuzz"]);
     assert!(said(&again).contains("It fails in 1 of 1"), "{}", said(&again));
+    a_result_is_reviewed_before_it_is_written_up(project.path(), found["id"].as_str().unwrap());
+}
+
+/// Nobody hears of a result before a refuter looked at it, and who the attacker is comes from the person.
+fn a_result_is_reviewed_before_it_is_written_up(project: &Path, id: &str) {
+    let write_up = || fuzz(project, &["advisory", id, "--template"]);
+    assert!(!write_up().status.success() && said(&write_up()).contains("was not reviewed"), "{}", said(&write_up()));
+    let without = fuzz(project, &["review", id]);
+    assert!(!without.status.success() && said(&without).contains("no key for a model"), "{}", said(&without));
+    let reviewed = |answer: Value| {
+        let args = ["review", id, "--attacker", "a tenant of the service", "--json"];
+        let output = command(project, &args).env("ANTHROPIC_API_KEY", "made-up").env("ANTHROPIC_BASE_URL", model("fuzz_review", &answer)).output().unwrap();
+        assert!(said(&output).contains("The attacker in question: a tenant of the service."), "{}", said(&output));
+        (output.status.success(), json(&output)["results"][0]["result"]["review"].clone())
+    };
+    // A place that is not there does not count, however often the model names it.
+    let (right, review) = reviewed(serde_json::json!({"result": id, "verdict": "upheld", "reason": "So it is.", "entry": "lib/read.js:900"}));
+    assert!(!right && review.is_null(), "{review}");
+    let (right, review) = reviewed(serde_json::json!({"result": id, "verdict": "upheld", "reason": "The upload goes there.", "entry": "lib/read.js:2", "exposure": "network", "privileges": "low"}));
+    assert!(right && review["verdict"] == "upheld", "{review}");
+    let text = said(&write_up());
+    assert!(text.contains("medium 5.3") && said(&fuzz(project, &["show", id])).contains("The input comes in at lib/read.js:2"), "{text}");
+    // Refuted it stays, and is written up only by its name.
+    let cited = serde_json::json!([{"file": "lib/read.js", "line": 3}]);
+    let (right, review) = reviewed(serde_json::json!({"result": id, "verdict": "refuted", "ground": "trusted_input", "reason": "Only the owner.", "citations": cited}));
+    assert!(right && review["ground"] == "trusted_input", "{review}");
+    assert!(said(&fuzz(project, &["show"])).contains("1 refuted"));
+    assert!(said(&fuzz(project, &["advisory", "--template"])).contains("was refuted, so it is not written up"));
 }
 
 /// A harness may lay out files with what is in the input. Only what the project does with them counts.
@@ -588,6 +653,9 @@ fn a_run_over_mcp_is_the_run_of_the_command_line() {
         assert!(Instant::now() < until, "{text}");
     };
     let shown = fuzz(project.path(), &["show", &id]);
+    // An agent is asked for the review that no model of chennai made here.
+    let (result, asked) = result.split_once("\nEach confirmed result needs a review").unwrap_or_else(|| panic!("{result}"));
+    assert!(asked.contains("fuzz_review") && asked.contains("an outsider"), "{asked}");
     assert_eq!(result.trim(), String::from_utf8_lossy(&shown.stdout).trim());
     let report: Value = serde_json::from_str(&ask("get_report", serde_json::json!({"format": "json"}))).unwrap();
     let confirmed = json(&fuzz(project.path(), &["show", &id, "--json"]))["results"].as_array().unwrap().iter().filter(|r| r["verdict"] == "confirmed").count();

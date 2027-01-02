@@ -86,7 +86,7 @@ The page shows the diff with each remark below its line and the exact columns ma
 
 ### Fuzzing
 
-`:fuzz` or Ctrl+T `f` opens the targets, runs and results of [fuzzing](fuzzing.md). A run goes on beside the interface, as the other workflows do. Before code of the project is executed the page says what will run and where, and asks.
+`:fuzz` or Ctrl+T `f` opens the targets, runs and results of [fuzzing](fuzzing.md). A run goes on beside the interface, as the other workflows do. Before code of the project is executed the page says what will run and where, and asks. `h` has recon and hunters look for what to fuzz, and `v` has the refuter look at a result.
 
 ![A run with two confirmed results, and the input, stack and output of one](images/terminal-fuzz.svg)
 
