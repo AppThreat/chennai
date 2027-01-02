@@ -1,0 +1,23 @@
+tui/src/agent/mentor.rs
+  s_82116b7ae85d2f::t_abe5663b2bce3a 12,20,224,241-247
+tui/src/agent/proof.rs
+  s_82116b7ae85d2f::t_abe5663b2bce3a 156,162-170,309-315,317-318
+docs/agent.md
+  s_82116b7ae85d2f::t_0d70e45a329781 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "128b12e7426eb0a02445e5754f00e824110c4210",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
