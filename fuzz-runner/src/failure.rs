@@ -80,7 +80,12 @@ pub struct Failure {
 /// get to say where it is.
 pub fn same(one: &str, other: &str) -> bool {
     let nameless = |s: &str| s == "hang||";
-    one == other || (one.starts_with("hang|") && other.starts_with("hang|") && (nameless(one) || nameless(other)))
+    // How a program ends that fills its memory is up to the moment: by itself, by the limit or by the system.
+    let filled = |s: &str| s.starts_with("memory|");
+    let placed = |s: &str| !s.ends_with('|');
+    one == other
+        || (one.starts_with("hang|") && other.starts_with("hang|") && (nameless(one) || nameless(other)))
+        || (filled(one) && filled(other) && !(placed(one) && placed(other)))
 }
 
 /// The last line that a driver of chennai prints about a defect.
@@ -715,6 +720,13 @@ mod tests {
         assert_eq!(of(None, Some(11)).summary, "ended by SIGSEGV");
         assert_eq!(of(Some(139), None).kind, Kind::Crash);
         assert_eq!(of(None, Some(9)).kind, Kind::Memory);
+    }
+
+    #[test]
+    fn memory_that_fills_up_is_one_failure_however_it_ends() {
+        let (held, heap) = ("memory|held # MB for an input of # bytes|", "memory|JavaScript heap out of memory|");
+        assert!(same(held, heap) && same(held, "memory|java.lang.OutOfMemoryError|read"));
+        assert!(!same("memory|a|read", "memory|a|write") && !same(held, "hang||") && !same(held, "panic|a|"));
     }
 
     #[test]

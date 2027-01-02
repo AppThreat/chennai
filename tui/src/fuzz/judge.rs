@@ -23,6 +23,8 @@ const MINIMIZE_SECONDS: u64 = 10;
 /// The time for all of them together. `chennai fuzz minimize` gives one more of it.
 const MINIMIZE_ALL: Duration = Duration::from_secs(60);
 const OUTPUT: usize = 6000;
+/// Far more than a program holds that only goes round in a loop.
+const FILLING_KB: u64 = 512 << 10;
 
 /// An input that failed once.
 #[derive(Debug, Clone)]
@@ -403,7 +405,13 @@ fn verdict(bench: &Bench, candidate: &Candidate, runs: &[(Ran, String)]) -> Foun
     let failed: Vec<&(Ran, String)> = runs.iter().filter(|(r, _)| r.kind.is_some()).collect();
     // The one that says most about where it was.
     let telling = failed.iter().max_by_key(|(r, _)| (r.signature.len(), std::cmp::Reverse(r.milliseconds)));
-    let same = telling.map_or(0, |(t, _)| failed.iter().filter(|(r, _)| failure::same(&r.signature, &t.signature)).count());
+    // On a slow machine the time can be up before the memory is full.
+    let filling = |r: &Ran| r.kind.as_deref() == Some("hang") && r.kilobytes > FILLING_KB;
+    let telling = telling.filter(|(t, _)| !filling(t)).or_else(|| failed.iter().find(|(r, _)| r.kind.as_deref() == Some("memory"))).or(telling);
+    let same = telling.map_or(0, |(t, _)| {
+        let memory = t.kind.as_deref() == Some("memory");
+        failed.iter().filter(|(r, _)| failure::same(&r.signature, &t.signature) || memory && filling(r)).count()
+    });
     let verdict = match same {
         _ if runs.is_empty() => Verdict::Candidate,
         n if n == TIMES as usize => Verdict::Confirmed,
