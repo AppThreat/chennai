@@ -1225,6 +1225,13 @@ mod tests {
         ] {
             assert_eq!(seen_name(name), seen, "{name}");
         }
+        let spec = |case: &str| Spec::read(&format!("name = \"a\"\nlanguage = \"javascript\"\nfile = \"a.js\"\n[[case]]\nfile = \"{case}\"\nabout = \"b\"\n"));
+        for case in ["one", "blank-line~meson.build", "a~.gitmodules"] {
+            assert!(spec(case).is_ok(), "{case}");
+        }
+        for case in ["", "~a", "a~", "a~..", "a~b/c", "a~b~c", "../a", "a b"] {
+            assert!(spec(case).is_err(), "{case}");
+        }
     }
 
     #[test]

@@ -160,6 +160,12 @@ pub fn is_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
+/// The name of a case. What stands before a `~` tells it apart from others.
+fn is_case(name: &str) -> bool {
+    let (first, rest) = name.split_once('~').unwrap_or((name, "a"));
+    is_name(first) && name.len() <= 200 && super::run::seen_name(rest) == rest && !rest.is_empty()
+}
+
 /// A relative path that stays below its folder. An empty one is the folder itself.
 pub fn is_inside(path: &str) -> bool {
     !path.contains(['\\', '\0', '\n', '\'', '"', '$', '`'])
@@ -196,7 +202,7 @@ impl Spec {
         if self.cases.len() > 500 {
             return wrong("there are more than 500 cases");
         }
-        if let Some(case) = self.cases.iter().find(|c| !is_name(&c.file)) {
+        if let Some(case) = self.cases.iter().find(|c| !is_case(&c.file)) {
             return wrong(&format!("the case '{}' is not the name of a file in cases/", case.file));
         }
         for program in [&self.run, &self.compare] {

@@ -222,11 +222,12 @@ pub fn judge(
     let mut late: Vec<Candidate> = Vec::new();
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     tried.retain(|(candidate, runs)| {
-        let Some((ran, _)) = runs.iter().find(|(r, _)| r.kind.as_deref() == Some("hang")) else { return true };
+        let Some((ran, output)) = runs.iter().find(|(r, _)| r.kind.as_deref() == Some("hang")) else { return true };
         let seen = places.entry(ran.signature.clone()).or_default();
         *seen += 1;
         if *seen <= INPUTS {
-            late.push(candidate.clone());
+            // A fuzzer that only says that it failed gives no kind and no place.
+            late.push(Candidate { ran: ran.clone(), output: output.clone(), ..candidate.clone() });
         }
         false
     });
@@ -256,6 +257,18 @@ pub fn judge(
         let _ = minimize(bench, run.usual_kb, folder, found, MINIMIZE_SECONDS, cancel);
     }
     Ok(all)
+}
+
+/// A loop without an end that also takes memory can fill it in the longer time that a hang gets. It is
+/// still the loop that is wrong, and as a memory failure it would be taken for another one.
+fn as_loop(ran: &Ran, before: &Ran, input_ms: u64) -> Option<Ran> {
+    let loops = before.kind.as_deref() == Some("hang") && ran.kind.as_deref() == Some("memory") && ran.milliseconds >= input_ms;
+    loops.then(|| Ran {
+        kind: before.kind.clone(),
+        signature: before.signature.clone(),
+        summary: format!("still running after {input_ms} ms, and {} after {} ms", ran.summary, ran.milliseconds),
+        ..ran.clone()
+    })
 }
 
 type Runs = Vec<(Candidate, Vec<(Ran, String)>)>;
@@ -297,7 +310,13 @@ fn repeat(
                 (ran.signature, ran.summary) = (candidate.ran.signature.clone(), lost_summary(&missing));
             }
         }
-        let output = text("output");
+        let mut output = text("output");
+        if let Some(candidate) = candidates.get(ran.number as usize)
+            && let Some(still) = as_loop(&ran, &candidate.ran, bench.limits.input_ms)
+        {
+            // Where it was is in what it said the first time.
+            (ran, output) = (still, candidate.output.clone());
+        }
         runs.entry(ran.number).or_default().push((ran, output));
     })?;
     Ok(candidates.iter().enumerate().map(|(n, c)| (c.clone(), runs.remove(&(n as u64)).unwrap_or_default())).collect())
@@ -376,7 +395,8 @@ pub fn minimize(
         let again = bench.out("judge")?;
         std::fs::write(again.join("input"), &bytes).map_err(|e| e.to_string())?;
         bench.each(&[("/out/input".into(), found.name.clone())], 1, HANG_MS, usual_kb, &again, cancel, &mut |ran| {
-            still = ran.kind.as_deref() == Some("hang");
+            let before = Ran { kind: Some("hang".into()), ..Ran::default() };
+            still = ran.kind.as_deref() == Some("hang") || as_loop(ran, &before, bench.limits.input_ms).is_some();
         })?;
         if !still {
             return Ok(false);
@@ -422,4 +442,28 @@ pub fn repeat_one(
         return Err(format!("the input was not run: {}", step.error.unwrap_or(step.output)));
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loop_that_fills_the_memory_is_still_a_loop() {
+        let ran = |kind: &str, signature: &str, milliseconds: u64| Ran {
+            kind: Some(kind.into()),
+            signature: signature.into(),
+            summary: "held 1500 MB for an input of 62 bytes".into(),
+            milliseconds,
+            ..Ran::default()
+        };
+        let hang = ran("hang", "hang||read_pages", 2000);
+        let still = as_loop(&ran("memory", "memory|held|", 6291), &hang, 2000).unwrap();
+        assert_eq!((still.kind.as_deref(), still.signature.as_str()), (Some("hang"), "hang||read_pages"));
+        assert!(still.summary.starts_with("still running after 2000 ms, and held 1500 MB"), "{}", still.summary);
+        // It took the memory at once, or never ran for long.
+        assert!(as_loop(&ran("memory", "m", 300), &hang, 2000).is_none());
+        assert!(as_loop(&ran("memory", "m", 6291), &ran("memory", "m", 200), 2000).is_none());
+        assert!(as_loop(&ran("panic", "p", 6291), &hang, 2000).is_none());
+    }
 }
