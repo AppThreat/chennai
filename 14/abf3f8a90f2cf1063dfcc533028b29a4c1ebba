@@ -1,0 +1,108 @@
+tui/agents/roles/fuzz-refuter.md
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 1-32
+tui/src/fuzz/prepare.rs
+  s_82116b7ae85d2f::t_edb1cc617b99e0 266-267,312,324-325
+  s_82116b7ae85d2f::t_3500f490d7ac05 350-357
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 326,381,397-414,458,486
+tui/src/fuzz/store.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 255-270
+tui/src/shared/run.rs
+  s_82116b7ae85d2f::t_7e718b9592bdcd 601
+tui/src/fuzz/finding.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 71-73,88-89,114
+tui/src/cli/args.rs
+  s_82116b7ae85d2f::t_3500f490d7ac05 1225-1270
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 1317-1319,1327-1328,1335-1338,1341-1342,1351-1354,1357-1358,1389-1407,1517
+agent-plugin/reference/fuzzing.md
+  s_82116b7ae85d2f::t_72e49d91817033 28-29,45-46
+tui/tests/fuzz.rs
+  s_82116b7ae85d2f::t_aa40a53e62352d 40-43,47-79,522-549
+  s_82116b7ae85d2f::t_a89961aa8c33db 656-658
+tui/src/fuzz/mod.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 27,135-137,243-251,266-268
+  s_82116b7ae85d2f::t_3500f490d7ac05 14,25
+  s_82116b7ae85d2f::t_303d4a15d7688e 269-270
+tui/src/cli/fuzz.rs
+  s_82116b7ae85d2f::t_edb1cc617b99e0 132-136,139,151-156,158,167-169,175,185-190,257,291-293,325-362,368,370-378,381-382,574
+  s_82116b7ae85d2f::t_dded7c1e35dab9 363-367,383-403,868-875
+  s_82116b7ae85d2f::t_7e718b9592bdcd 498-499
+  s_82116b7ae85d2f::t_ddac267c07cc80 283,369,379-380,704,733-737,884,886-890
+  s_82116b7ae85d2f::t_3500f490d7ac05 9,124,128-131,404,412-497,500-530,535-536,540
+  s_82116b7ae85d2f::t_0b9f07cf996306 405
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_ccafccd8269239 25,36,38,42,91-113,116,180-190,192,210,212,234
+tui/src/agent/record.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 66-69
+tui/src/fuzz/targets.rs
+  s_82116b7ae85d2f::t_3500f490d7ac05 502,509-513
+  s_82116b7ae85d2f::t_233d1050e60c46 514
+docs/terminal.md
+  s_82116b7ae85d2f::t_ccafccd8269239 89
+tui/src/mcp/tests.rs
+  s_82116b7ae85d2f::t_ab3e2cd79f6ef5 86
+tui/src/fuzz/ask.rs
+  s_82116b7ae85d2f::t_3500f490d7ac05 1-72
+agent-plugin/skills/chennai-fuzz/SKILL.md
+  s_82116b7ae85d2f::t_ccafccd8269239 10,14,16-17
+tui/src/fuzz/hunt.rs
+  s_82116b7ae85d2f::t_3500f490d7ac05 1-355
+tui/src/fuzz/client.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 80,91,130,140,167,184-193,222,239
+  s_82116b7ae85d2f::t_3500f490d7ac05 209-213
+tui/src/keys.rs
+  s_82116b7ae85d2f::t_7e718b9592bdcd 429
+  s_82116b7ae85d2f::t_edb1cc617b99e0 428
+tui/agents/roles/fuzz-hunter.md
+  s_82116b7ae85d2f::t_3500f490d7ac05 1-21
+agent-plugin/reference/safety.md
+  s_82116b7ae85d2f::t_72e49d91817033 17
+tui/src/fuzz/page.rs
+  s_82116b7ae85d2f::t_edb1cc617b99e0 34-35,49,63,94,109,195,210,226,329-331,392-393,423,560
+  s_82116b7ae85d2f::t_7e718b9592bdcd 32-33,41,51,62,93,107,196,211,227,369-372,381-382,422,481,497,544,561
+docs/schema/chennai.audit.v2.schema.json
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 1072-1073
+agent-plugin/reference/tools.md
+  s_82116b7ae85d2f::t_72e49d91817033 28
+tui/src/agent/ground.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 54-56,72
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_ab3e2cd79f6ef5 135
+docs/agents.md
+  s_82116b7ae85d2f::t_ccafccd8269239 79
+tui/src/fuzz/advisory.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 8,54-55,59,63-70,100-107,173,315,317-318,325-345,375-377,389,393-395,500-502,505-511,646-647,652-654,657-658,665-677,726-728,748,811,841-857
+  s_82116b7ae85d2f::t_ab3e2cd79f6ef5 655-656,661,722,731
+  s_82116b7ae85d2f::t_5847bf4f0f9052 729,858
+tui/src/fuzz/refute.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 1-8,11-13,16-234,237-317,321-335
+  s_82116b7ae85d2f::t_ab3e2cd79f6ef5 336-348,350-450
+  s_82116b7ae85d2f::t_3500f490d7ac05 9-10,14-15,235-236,318-320
+  s_82116b7ae85d2f::t_4abdce70c83183 349
+gui/src/views/fuzz.rs
+  s_82116b7ae85d2f::t_7e718b9592bdcd 193
+tui/agents/roles/fuzz-recon.md
+  s_82116b7ae85d2f::t_3500f490d7ac05 1-19
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_3500f490d7ac05 348-370
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 4,89-108,214-224,268-286
+tui/src/agent/markdown.rs
+  s_82116b7ae85d2f::t_2abae7fdf97c5f 287,296-297
+agent-plugin/README.md
+  s_82116b7ae85d2f::t_72e49d91817033 72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14abf3f8a90f2cf1063dfcc533028b29a4c1ebba",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
