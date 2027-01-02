@@ -111,7 +111,7 @@ fn is_left_out(file: &str) -> bool {
 
 /// Whether the code of a function calls it again: by its name alone, or on the object that it belongs to. The same
 /// name on another object is another function.
-fn calls_itself(name: &str, body: &str) -> bool {
+pub(super) fn calls_itself(name: &str, body: &str) -> bool {
     regex(&format!(r"(?:^|[^\w.>:$]|\b(?:this|self|cls|super|Self)(?:\.|->|::))\$?{}\(", regex::escape(name))).is_match(body)
 }
 
@@ -469,14 +469,19 @@ fn name_for(target: &Target, taken: &BTreeSet<String>) -> String {
 /// The targets of a project, the best first. With `only`, those in these files.
 pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> Result<Vec<Target>, String> {
     let mut all: Vec<Target> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for file in project_files(project)? {
         let ending = file.rsplit('.').next().unwrap_or_default();
         let known = ["go", "rs", "c", "cc", "cpp", "cxx", "js", "ts", "mjs", "cjs", "mts", "cts"].contains(&ending) || languages::methods(&file, "").is_some();
-        if !known || only.is_some_and(|o| !o.contains(&file)) || crate::agent::change::is_output(&file) {
+        if !known || crate::agent::change::is_output(&file) {
             continue;
         }
         let Ok(bytes) = store::read_back(&project.join(&file), MOST_FILE) else { continue };
         let Ok(text) = String::from_utf8(bytes) else { continue };
+        if only.is_some_and(|o| !o.contains(&file)) {
+            texts.push((file, text));
+            continue;
+        }
         let source = Source { file: &file, text: &text };
         if !file.starts_with(".chennai/") {
             // What lies in the folders of test data or of others is their test and not one of the project.
@@ -489,8 +494,17 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
             }));
         }
         all.extend(functions(&source, reach));
+        if !is_left_out(&file) {
+            texts.push((file, text));
+        }
     }
+    let layers = super::layers::find(&texts);
     for target in &mut all {
+        let bare = target.function.rsplit(['.', ':']).next().unwrap_or_default().to_string();
+        if let Some(deep) = layers.get(&(target.file.clone(), bare)).filter(|_| target.existing.is_empty()) {
+            target.score += 4;
+            target.why.push(format!("it gets to {deep}, which calls itself for each thing that a name refers to and remembers none, so layers that refer to each other several times can multiply the work"));
+        }
         if let Some(known) = known::of(reach, &target.file, &target.function) {
             target.score += 6;
             target.untrusted = Some(known.how.clone());
