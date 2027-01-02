@@ -277,10 +277,12 @@ pub fn judge(
 }
 
 /// A loop without an end that also takes memory can fill it in the longer time that a hang gets. It is
-/// still the loop that is wrong, and as a memory failure it would be taken for another one.
+/// still the loop that is wrong, and as a memory failure it would be taken for another one. A program that
+/// only takes memory is over its time too on a busy machine, and then nothing says where it was.
 fn as_loop(ran: &Ran, before: &Ran, input_ms: u64) -> Option<Ran> {
     let loops = before.kind.as_deref() == Some("hang") && ran.kind.as_deref() == Some("memory") && ran.milliseconds >= input_ms;
-    loops.then(|| Ran {
+    let placed = !before.signature.ends_with('|');
+    (loops && placed).then(|| Ran {
         kind: before.kind.clone(),
         signature: before.signature.clone(),
         summary: format!("still running after {input_ms} ms, and {} after {} ms", ran.summary, ran.milliseconds),
@@ -492,6 +494,7 @@ mod tests {
         assert!(still.summary.starts_with("still running after 2000 ms, and held 1500 MB"), "{}", still.summary);
         // It took the memory at once, or never ran for long.
         assert!(as_loop(&ran("memory", "m", 300), &hang, 2000).is_none());
+        assert!(as_loop(&ran("memory", "m", 3877), &ran("hang", "hang||", 2000), 2000).is_none());
         assert!(as_loop(&ran("memory", "m", 6291), &ran("memory", "m", 200), 2000).is_none());
         assert!(as_loop(&ran("panic", "p", 6291), &hang, 2000).is_none());
     }
