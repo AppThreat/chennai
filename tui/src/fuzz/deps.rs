@@ -320,12 +320,15 @@ fn python_wants(folder: &Path) -> Vec<String> {
     out
 }
 
+/// A virtual environment for the container, beside the one for a computer with another system.
+const LINUX_VENV: &str = ".venv-linux";
+
 /// Copy the packages of the virtual environment of the project to `packages/site`.
 pub fn python(project: &Path, directory: &str, packages: &Path) -> Result<Copied, String> {
     let mut out = Copied::default();
     let named = var_os("VIRTUAL_ENV").map(PathBuf::from);
     let above = upwards(project, directory);
-    let environments = above.iter().flat_map(|a| [".venv", "venv", "env"].map(|n| a.join(n))).chain(named);
+    let environments = above.iter().flat_map(|a| [LINUX_VENV, ".venv", "venv", "env"].map(|n| a.join(n))).chain(named);
     let site = environments
         .flat_map(|e| folders(&e.join("lib")).into_iter().map(|l| l.join("site-packages")).chain([e.join("Lib/site-packages")]).collect::<Vec<_>>())
         .find(|s| s.is_dir());
@@ -348,7 +351,7 @@ pub fn python(project: &Path, directory: &str, packages: &Path) -> Result<Copied
                 let other = |p: &Path| p.extension().is_some_and(|e| e == "so" || e == "pyd" || e == "dylib");
                 let here = package_files(&path).into_iter().any(|(p, _)| other(&p) && !p.to_string_lossy().contains("linux"));
                 if here && !cfg!(target_os = "linux") {
-                    out.missing.push(format!("{name} (it has a part for another system)"));
+                    out.missing.push(format!("{name} (it has a part for another system, and one for Linux can be in {LINUX_VENV})"));
                 }
                 out.packages += usize::from(name.ends_with(".dist-info"));
             } else if path.is_file() && name.ends_with(".py") {
@@ -450,6 +453,11 @@ mod tests {
         put(at(".venv/lib/python3.14/site-packages/pip/main.py"), "");
         let copied = python(dir.path(), "app", to.path()).unwrap();
         assert_eq!(copied, Copied { packages: 1, missing: vec!["gone".into()] });
+        // One that was made for the container comes first.
+        put(at(".venv-linux/lib/python3.14/site-packages/gone-2.dist-info/METADATA"), "");
+        put(at(".venv-linux/lib/python3.14/site-packages/gone/part.cpython-314-aarch64-linux-gnu.so"), "");
+        let linux = tempfile::tempdir().unwrap();
+        assert_eq!(python(dir.path(), "app", linux.path()).unwrap(), Copied { packages: 1, missing: vec!["ruamel-yaml".into()] });
         assert!(to.path().join("site/ruamel/yaml.py").is_file() && to.path().join("site/six.py").is_file() && !to.path().join("site/pip").exists());
 
         put(at("web/composer.json"), "{\"require\": {\"php\": \"^8\", \"acme/a\": \"1\", \"acme/b\": \"1\"}}");

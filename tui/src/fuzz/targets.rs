@@ -6,6 +6,7 @@
 
 use super::spec::Language;
 use super::known::{self, Reach};
+use crate::agent::mentor;
 use super::languages::{self, closing};
 use super::{existing, store};
 use crate::agent::patch::project_files;
@@ -108,8 +109,15 @@ fn is_left_out(file: &str) -> bool {
     }) || [".test.", ".spec.", ".poku.", ".min.", ".d.", ".config."].iter().any(|m| parts.last().is_some_and(|p| p.contains(m)))
 }
 
-/// The functions of a file that read input.
-fn functions(source: &Source<'_>) -> Vec<Target> {
+/// Whether the code of a function calls it again: by its name alone, or on the object that it belongs to. The same
+/// name on another object is another function.
+fn calls_itself(name: &str, body: &str) -> bool {
+    regex(&format!(r"(?:^|[^\w.>:$]|\b(?:this|self|cls|super|Self)(?:\.|->|::))\$?{}\(", regex::escape(name))).is_match(body)
+}
+
+/// The functions of a file that read input, and those through which untrusted input gets to a dangerous call,
+/// whatever they take.
+fn functions(source: &Source<'_>, reach: &Reach) -> Vec<Target> {
     let (file, text) = (source.file, source.text);
     let of_tests = ["_test.go", "_test.rs", "_tests.rs", "/tests.rs", "/test.rs", "_test.py", "/conftest.py", "/setup.py", "Test.php", "_test.rb", "_spec.rb", "Test.java", "Tests.java", "Test.kt", "Tests.kt", "Test.scala", "Spec.scala", "Suite.scala", "Test.cs", "Tests.cs", "Tests.fs", "Tests.vb"]
         .iter()
@@ -121,7 +129,8 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
     let line = |at: usize| Some(text[..at].matches('\n').count() as u32 + 1);
     let mut out = Vec::new();
     let mut add = |language, name: &str, at: usize, parameters: &str, input: Option<&str>, body: &str| {
-        let Some(input) = input else { return };
+        let reached = || known::of(reach, file, name).is_some_and(|k| !mentor::harm(k.calls.iter().map(|c| c.kind.as_str())).is_empty());
+        let Some(input) = input.or_else(|| reached().then_some("other")) else { return };
         let mut target = Target {
             language,
             function: name.into(),
@@ -135,6 +144,7 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
             "bytes" => (4, "it takes raw bytes"),
             "stream" => (4, "it reads a stream"),
             "path" => (2, "it opens a file"),
+            "other" => (0, "it takes what others made of the input"),
             _ => (2, "it takes text"),
         };
         target.score = points;
@@ -155,7 +165,7 @@ fn functions(source: &Source<'_>) -> Vec<Target> {
             target.why.push("its name says that it reads a format".into());
         }
         let mut risky = risks(language, body);
-        if regex(&format!(r"\b{}\(", regex::escape(bare))).is_match(body) {
+        if calls_itself(bare, body) {
             risky.push("calls itself");
         }
         if !risky.is_empty() {
@@ -478,13 +488,13 @@ pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> R
                 t
             }));
         }
-        all.extend(functions(&source));
+        all.extend(functions(&source, reach));
     }
     for target in &mut all {
         if let Some(known) = known::of(reach, &target.file, &target.function) {
             target.score += 6;
             target.untrusted = Some(known.how.clone());
-            let kinds: BTreeSet<&str> = known.calls.iter().map(|c| c.kind.as_str()).filter(|k| !k.is_empty()).collect();
+            let kinds = mentor::harm(known.calls.iter().map(|c| c.kind.as_str()));
             if !kinds.is_empty() {
                 // What the input can do there is worth more than one more place in a parser.
                 target.score += 2 * kinds.len().min(3) as u32;
@@ -542,7 +552,7 @@ mod tests {
     use super::*;
 
     fn of(file: &str, text: &str) -> Vec<(String, String)> {
-        functions(&Source { file, text }).into_iter().map(|t| (t.function, t.input)).collect()
+        functions(&Source { file, text }, &Reach::new()).into_iter().map(|t| (t.function, t.input)).collect()
     }
 
     #[test]
@@ -569,6 +579,28 @@ mod tests {
             [pair("parseLock", "string"), pair("readPlist", "path"), pair("decode", "bytes"), pair("parseIt", "string")]
         );
         assert!(of("lib/a.test.js", js).is_empty());
+    }
+
+    #[test]
+    fn a_function_that_untrusted_input_goes_through_is_one_whatever_it_takes() {
+        let js = "export function install(pkg) {\n  exec(pkg.name);\n}\nexport function other(pkg) {\n}\n";
+        let call = crate::scan::surface::Reached { kind: "command".into(), call: "exec".into(), file: "a.js".into(), line: Some(2) };
+        let known = known::Known { calls: vec![call], ..Default::default() };
+        let reach = Reach::from([(("a.js".to_string(), "install".to_string()), known)]);
+        let found = functions(&Source { file: "a.js", text: js }, &reach);
+        assert_eq!(found.iter().map(|t| (t.function.as_str(), t.input.as_str())).collect::<Vec<_>>(), [("install", "other")]);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::super::templates::write(dir.path(), &found[0]).unwrap_err().contains("a model or a person"));
+    }
+
+    #[test]
+    fn a_function_calls_itself_by_its_own_name_only() {
+        for body in ["return read(a)", "x = this.read(a);", "self.read(a)", "$this->read($a)", "Self::read(a)", "$read(a)"] {
+            assert!(calls_itself("read", body), "{body}");
+        }
+        for body in ["stream.read(a)", "a->read(1)", "Other::read(a)", "myread(a)", "reader(a)"] {
+            assert!(!calls_itself("read", body), "{body}");
+        }
     }
 
     #[test]

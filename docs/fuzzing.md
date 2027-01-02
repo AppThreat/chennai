@@ -8,7 +8,13 @@ A scan reads code. Fuzzing executes it, so it is off until you allow it with `--
 
 - docker or podman on Linux or macOS. Without one of them nothing runs, and chennai never runs the code outside of a container instead.
 - an image with the compiler or interpreter: `golang`, `rust`, `gcc`, `node`, `python`, `php`, `ruby`, `eclipse-temurin` (Java and Scala), `gradle` (Kotlin) or `mcr.microsoft.com/dotnet/sdk`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
-- the packages that the project needs, on your machine, because the container has no network. chennai copies them from the caches of Go, Cargo, Maven, Gradle, Coursier, Ivy, NuGet and RubyGems, from a `vendor` or `node_modules` folder, or from the virtual environment `.venv` of a Python project. A usual build or install of the project puts them there, and chennai names what is missing.
+- the packages that the project needs, on your machine, because the container has no network. chennai copies them from the caches of Go, Cargo, Maven, Gradle, Coursier, Ivy, NuGet and RubyGems, from a `vendor` or `node_modules` folder, or from the virtual environment `.venv` of a Python project. A usual build or install of the project puts them there, and chennai names what is missing. Packages of Python with compiled parts for macOS or Windows do not load in the container. Put those for Linux into `.venv-linux`, which chennai takes first, with the processor and the Python version of the image:
+
+  ```bash
+  uv venv .venv-linux --python 3.14
+  uv pip install --python .venv-linux --python-platform aarch64-manylinux_2_28 -r pyproject.toml
+  ```
+
 
 The container image of chennai has no docker in it, so fuzzing does not work from there.
 

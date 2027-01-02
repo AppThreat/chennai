@@ -136,6 +136,13 @@ pub fn advice<'a>(kinds: impl IntoIterator<Item = &'a str>, fuzzing: bool) -> Ve
     out
 }
 
+/// The kinds of harm among these calls that an input can do by itself. What only prints or logs is left out, as
+/// most functions do that.
+pub fn harm<'a>(kinds: impl IntoIterator<Item = &'a str>) -> std::collections::BTreeSet<&'static str> {
+    let prints = |kind: &&str| !kind.split(", ").all(|k| k.contains("log") || k.ends_with("-output"));
+    kinds.into_iter().filter(prints).filter_map(danger).map(|d| d.name).collect()
+}
+
 /// The analysis that an agent has before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {

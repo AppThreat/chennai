@@ -29,7 +29,7 @@ bash ci/fuzz-runner.sh
 (cd /path/to/rusi && cargo build --release -p rusi-cli)
 ```
 
-`ci/fuzz-runner.sh` adds two Rust targets with `rustup` and puts the two programs into `fuzz-runner/dist`, from where the build of `tui` takes them into chennai. Without them chennai builds, and `chennai fuzz run` says that they are missing. The tests that fuzz samples with planted defects in containers are ignored by default, because they need docker and the images `golang`, `rust` and `gcc`:
+`ci/fuzz-runner.sh` adds two Rust targets with `rustup` and puts the two programs into `fuzz-runner/dist`, from where the build of `tui` takes them into chennai. Without them chennai builds, and `chennai fuzz run` says that they are missing. The tests that fuzz samples with planted defects in containers are ignored by default, because they need docker and the images of the languages, which `docs/fuzzing.md` names:
 
 ```
 (cd tui && cargo test --test fuzz -- --include-ignored --test-threads=2)

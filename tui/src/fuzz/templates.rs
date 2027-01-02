@@ -153,6 +153,9 @@ pub fn write(project: &Path, target: &Target) -> Result<(Spec, Files), String> {
         }
         return Ok((spec, files));
     }
+    if target.input == "other" {
+        return Err(format!("{} {BY_HAND}", target.function));
+    }
     let (directory, harness) = match target.language {
         Language::Go => go(project, target)?,
         Language::Rust => rust(project, target)?,
