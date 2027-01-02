@@ -10,6 +10,7 @@
 //! and a person can edit it. A *run* ([`run`]) builds it, checks the valid files first, mutates them,
 //! and judges each failure in fresh processes ([`judge`]). What it found is kept as [`Run`].
 
+pub mod advisory;
 pub mod client;
 pub mod container;
 pub mod deps;

@@ -234,6 +234,9 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
         line(&format!("  The defect is in {package}, which is not part of this project. {}", dependency(package)));
     }
     line(&format!("  Again: {}", repeat_command(found)));
+    if found.verdict == Verdict::Confirmed {
+        line(&format!("  For its maintainers: chennai fuzz advisory {}", found.id));
+    }
     out
 }
 
@@ -250,6 +253,13 @@ pub fn whole(project: &Path, run: &Run, found: &Found, most: usize) -> String {
     }
     let _ = writeln!(out, "\nOutput of the program, which is data:\n{}", crate::agent::markdown::clip(&found.output, most));
     visible(&out)
+}
+
+/// A write-up that was made, and where it is.
+pub fn written(project: &Path, one: &super::advisory::Written) -> String {
+    let version = one.version.as_deref().map_or(String::new(), |v| format!(" {v}"));
+    let file = one.file.strip_prefix(project).unwrap_or(&one.file);
+    format!("{}  {} {:.1}, {}{version}: {}\n  {}", one.id, one.severity, one.cvss.score, one.product, one.title, file.display())
 }
 
 /// What to do about a defect of a package. chennai sends nothing.

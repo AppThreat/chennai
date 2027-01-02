@@ -7,8 +7,8 @@ A scan reads code. Fuzzing executes it, so it is off until you allow it with `--
 ## What you need
 
 - docker or podman on Linux or macOS. Without one of them nothing runs, and chennai never runs the code outside of a container instead.
-- an image with the compiler: `golang`, `rust`, `gcc` or `node`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
-- the packages that the project needs in the caches of Go or Cargo on your machine, or in its `vendor` or `node_modules` folder, because the container has no network.
+- an image with the compiler or interpreter: `golang`, `rust`, `gcc`, `node`, `python`, `php`, `ruby`, `eclipse-temurin` (Java and Scala), `gradle` (Kotlin) or `mcr.microsoft.com/dotnet/sdk`, the official ones. An image that is already there is used. `--image golang:1.27` names one, and pulls it when it is missing.
+- the packages that the project needs, on your machine, because the container has no network. chennai copies them from the caches of Go, Cargo, Maven, Gradle, Coursier, Ivy, NuGet and RubyGems, from a `vendor` or `node_modules` folder, or from the virtual environment `.venv` of a Python project. A usual build or install of the project puts them there, and chennai names what is missing.
 
 The container image of chennai has no docker in it, so fuzzing does not work from there.
 
@@ -20,6 +20,7 @@ chennai fuzz prepare parse-header             # write a harness, valid files and
 chennai fuzz run parse-header --allow-fuzz    # fuzz for 5 minutes
 chennai fuzz show                             # the latest run, or a run or result by its name
 chennai fuzz repeat fuzz-1a2b3c4d --allow-fuzz
+chennai fuzz advisory fuzz-1a2b3c4d           # write it up for the maintainers
 ```
 
 | Command | What it does | Runs code of the project |
@@ -30,6 +31,7 @@ chennai fuzz repeat fuzz-1a2b3c4d --allow-fuzz
 | `resume [RUN]` | Goes on with a run that was paused or broken off. `--more-time SECONDS` adds time | with `--allow-fuzz` |
 | `repeat RESULT` or a file | Tries one input again in new processes. The status is 1 while it fails | with `--allow-fuzz` |
 | `minimize RESULT` | Looks for a smaller input that fails in the same way | with `--allow-fuzz` |
+| `advisory [RESULT]...` | [Writes up](#telling-the-maintainers) confirmed results, or all of the latest runs when none is named | no |
 | `list`, `show [NAME]` | Show runs and results | no |
 | `pause`, `stop` | End a run that goes on elsewhere: `pause` saves it for `resume`, `stop` judges what it has | no |
 
@@ -43,13 +45,22 @@ All of them take `--path` or the project folder, and `--json`. The exit status i
 | Rust | Functions, `cargo fuzz` targets of the project |
 | C and C++ | Functions, `LLVMFuzzerTestOneInput` of the project, with the address and undefined behaviour sanitizers |
 | JavaScript | Exported functions, also of TypeScript that Node runs as it is, with the code coverage of Node |
+| Python | Functions and methods, and Atheris tests of the project |
+| PHP | Functions and methods, with the classes of Composer |
+| Ruby | Methods, with the gems of `Gemfile.lock` |
+| Java, Kotlin, Scala | Methods and functions, and Jazzer tests of the project that take a byte array. The image needs a JDK of version 24 or later |
+| C#, F#, Visual Basic | Methods and functions, also internal ones, built for the .NET version of the image |
 | any other | A program that reads a file: `prepare NAME --program "build/tool --check {file}"`, with `--build` for the commands that make it |
 
-Fuzz tests for Jazzer, Atheris and Jazzer.js are listed and not run. Programs without their source, network protocols, Windows containers and Cargo dependencies from Git are not supported.
+Jazzer tests and Jazzer.js tests that take their input through a `FuzzedDataProvider` are listed and not run. Programs without their source, network protocols, Windows containers and Cargo dependencies from Git are not supported.
 
 Only code on your machine can be a target, never an address or a running service.
 
-In JavaScript a `TypeError`, a `RangeError` or a failed assertion counts as a defect, unless the code makes that error itself to refuse an input. Every other error is the answer of a reader to a damaged file.
+In languages with exceptions, an error that no one means counts as a defect, unless the code raises it itself to refuse an input: a `TypeError` or `RangeError` in JavaScript, an `IndexError` or `AttributeError` in Python, a `NullPointerException` or `ArrayIndexOutOfBoundsException` in Java, a `NullReferenceException` in .NET, and a failed assertion. Every other error is the answer of a reader to a damaged file.
+
+Inputs that run a command or write a file are looked for too. The container has a program named `chennai-mark`, and changed inputs hold that name in the forms in which a shell, a template or an unsafe loader would start it. When it runs, or when a file of that name appears in `/tmp`, the input has done it. In most languages chennai also sees an option of a command, a file outside of the project or a host that the input names.
+
+Kotlin code is compiled with the compiler in the image `gradle`, or with one that Gradle left on your machine, and Scala code with one from sbt. Where the sources do not compile in the container, chennai uses the classes that the last build of the project made, so build it first.
 
 ## How targets are chosen
 
@@ -94,7 +105,7 @@ Before chennai runs a harness that a model wrote, or that changed since you last
 1. It copies the source and builds the harness in the container.
 2. It reads the valid files. When one of them is not read, the target counts as not covered, because such a run says nothing.
 3. It tries the cases and the inputs that failed in earlier runs.
-4. It changes inputs until the time is up, first with chennai's own changes and then with the fuzzer of Go or libFuzzer where there is one. `--seed N` repeats chennai's own changes exactly, and `--no-native` leaves the other fuzzer out.
+4. It changes inputs until the time is up, first with chennai's own changes, and then with the fuzzer of Go, with libFuzzer, or for a language with a driver of chennai with a search that goes on from inputs which reach new code or take long. `--seed N` repeats chennai's own changes exactly, and `--no-native` leaves the other fuzzer out.
 5. It tries each failure three times in new processes, puts those at the same place together and makes the input smaller.
 
 A failure is `confirmed` when all three processes failed in the same way, `flaky` when some did and `not repeated` when none did. Only a confirmed one becomes a finding.
@@ -138,7 +149,23 @@ fuzz-821821a9  Panic in labels.Parse on a damaged input (confirmed)
 
 Results are findings like all others. `chennai triage` decides about them, a baseline leaves them out, and `--reports-dir DIR --export sarif,html,vdr` writes them to files with the input and the command to repeat it.
 
-A defect in a package is for its maintainers. Look for `SECURITY.md` or the private report form of its repository. chennai sends nothing.
+## Telling the maintainers
+
+```bash
+chennai fuzz advisory fuzz-821821a9 --exposure network --credit "Your name"
+```
+
+This writes a folder for each result below `.chen/fuzz/advisories`, or below the folder of `--to`. The ones that are critical or high are in `critical-high`, the others in `medium-low`, and `CRITICAL-HIGH.md` and `MEDIUM-LOW.md` list them. In the folder are:
+
+- `advisory.md`, with the product and its version, a summary, who can send the input, the score and why, the cause with the code and the stack, how to reproduce it, a repair, what was not shown, and the credit to chennai with its version and to you with `--credit`
+- the input, and the target with its harness, so that someone else can run it with or without chennai
+- `advisory.json`, with the main facts for a program
+
+The score is CVSS 4.0, and chennai works it out from what the run showed: a hang counts as a loss of availability, and only an input that ran a program in the container counts as running commands. Who can send the input decides the rest, which a run cannot know. Say `--exposure network` for a service that takes such input from anyone, or `local` for a program that is given a file. Without it the lower score is used, and the text gives both.
+
+With a key for a model, the model reads the code and adds the cause, the way of the input, a repair as a change, and a regression test. Those parts say that a model wrote them, and nobody ran them. A model can say `network` only when it names the line where the input comes from there, and it cannot change what the run showed. `--template` leaves the model out. When `chennai patch` has written a patch that was not rejected, the text has that too.
+
+Read a draft before anyone gets it. chennai sends nothing. A defect in a package is for the maintainers of that package: look for `SECURITY.md` or the private report form of its repository.
 
 ## Fixing
 
@@ -158,7 +185,7 @@ Each patch is tried in the container with the small input, with all earlier inpu
 chennai setup agents --allow-analysis --allow-fuzz
 ```
 
-The agent can then write targets with its own model and run them, in the same container. `--allow-fuzz` here is your consent for the harnesses that it writes, because there is no one to ask. Without the option it can only list targets and read results. Then ask, for example: "Fuzz the code that reads uploaded files."
+The agent can then write targets with its own model, run them in the same container, and write up what fails. `--allow-fuzz` here is your consent for the harnesses that it writes, because there is no one to ask. Without the option it can only list targets and read results. Then ask, for example: "Fuzz the code that reads uploaded files."
 
 ## In CI
 

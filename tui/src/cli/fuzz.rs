@@ -6,7 +6,7 @@ use chennai::agent::report::MinSeverity;
 use chennai::agent::{self, AgentCtx};
 use chennai::config::Config;
 use chennai::fuzz::store::{self, Ask, Writer};
-use chennai::fuzz::{Limits, NOT_ALLOWED, Run, State, Verdict, judge, known, prepare, run, targets, words};
+use chennai::fuzz::{advisory, Limits, NOT_ALLOWED, Run, State, Verdict, judge, known, prepare, run, targets, words};
 use chennai::session;
 use chennai::shared::programs::RealPath;
 use chennai::shared::{places, run as processes};
@@ -183,6 +183,12 @@ pub fn run(command: &FuzzCommand) -> Outcome {
             Ok(())
         }
         FuzzCommand::Show { what, path, json } => show(&project(path), what.as_deref(), *json),
+        FuzzCommand::Advisory { results, path, exposure, credit, to, template, model, json } => {
+            let project = project(path);
+            begin(&project);
+            let options = advisory::Options { exposure: *exposure, credit: credit.clone(), folder: to.as_deref().map(places::resolved) };
+            write_up(&project, results, &options, (!*template).then_some(model), *json)
+        }
         FuzzCommand::Pause { run, path } => ask(&project(path), run.as_deref(), Ask::Pause),
         FuzzCommand::Stop { run, path } => ask(&project(path), run.as_deref(), Ask::Stop),
     }
@@ -327,7 +333,7 @@ fn list_targets(project: &Path, since: Option<&str>, from: &From<'_>, all: bool,
         return Ok(());
     }
     if found.is_empty() {
-        println!("No function that reads input was found in Go, Rust, C or JavaScript. A program can be a target: chennai fuzz prepare NAME --program 'cmd {{file}}'");
+        println!("No function that reads input was found in a language that chennai can fuzz. A program can be a target: chennai fuzz prepare NAME --program 'cmd {{file}}'");
     }
     let shown = if all { found.len() } else { 20 };
     for target in found.iter().take(shown) {
@@ -638,6 +644,45 @@ fn show(project: &Path, what: Option<&str>, as_json: bool) -> Outcome {
         print!("{}", words::run(project, &run));
     }
     Ok(())
+}
+
+fn write_up(project: &Path, results: &[String], options: &advisory::Options, o: Option<&FuzzModel>, as_json: bool) -> Outcome {
+    let found = advisory::asked(project, results).unwrap_or_else(|e| refuse(&e));
+    if found.is_empty() {
+        refuse("there is no confirmed result to write up");
+    }
+    let ctx = o.and_then(|o| model(project, o));
+    if let Some(ctx) = &ctx {
+        processes::stop_softly(&ctx.cancel);
+    }
+    let (mut all, mut failed) = (Vec::new(), Vec::new());
+    for (run, found) in &found {
+        let told = ctx.as_ref().and_then(|ctx| {
+            eprintln!("[fuzz] A model reads the code of {}.", found.id);
+            let told = advisory::by_model(ctx, project, run, found, &mut |what| eprintln!("[fuzz] {what}"));
+            if ctx.cancel.load(Ordering::Relaxed) {
+                processes::exit(130);
+            }
+            told.map_err(|why| eprintln!("[fuzz] {}: {why}. It is written without that.", found.id)).ok()
+        });
+        match advisory::write(project, run, found, told.as_ref(), options) {
+            Ok(written) => all.push(written),
+            Err(why) => failed.push(why),
+        }
+    }
+    if as_json {
+        let listed: Vec<_> = all.iter().map(|w| { let mut one = json!(w); one["file"] = json!(w.file); one }).collect();
+        print(&json!({ "schema": "chennai.fuzz.advisories.v1", "advisories": listed, "failed": failed }));
+    } else {
+        for one in &all {
+            println!("{}", agent::markdown::visible(&words::written(project, one)));
+        }
+        println!("They are drafts. Read them before anyone gets them: nothing was sent.");
+    }
+    for why in &failed {
+        eprintln!("error: {}", agent::markdown::visible(why));
+    }
+    ended(failed.is_empty())
 }
 
 fn ask(project: &Path, name: Option<&str>, what: Ask) -> Outcome {

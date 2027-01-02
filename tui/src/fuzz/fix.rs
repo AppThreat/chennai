@@ -61,8 +61,8 @@ impl Case {
         let input = self.input().unwrap_or_default();
         let hex: String = input.iter().take(SHOWN).map(|b| format!("{b:02x}")).collect();
         let more = if input.len() > SHOWN { format!(" (its first {SHOWN} of {} bytes)", input.len()) } else { String::new() };
-        let harness = ["harness/main.go", "harness/main.rs", "harness/harness.c", "harness/harness.mjs"]
-            .iter()
+        let harness = super::languages::harness_files()
+            .into_iter()
             .find_map(|f| std::fs::read_to_string(self.target.folder.join(f)).ok())
             .unwrap_or_default();
         format!(
@@ -71,7 +71,7 @@ impl Case {
              Repair the cause for every input of this kind, and not for this one. Each patch also adds one small regression test \
              in the style of the project, in a file that holds only tests, with this input written in its code. Name the shell \
              command that runs only this test in `test_command`, such as `go test ./pkg -run '^TestName$'` or `cargo test \
-             --offline --test name` or `node --test test/name.test.mjs`. It runs from the folder `{}` of the project in a container without a network.",
+             --offline --test name` or `node --test test/name.test.mjs` or `python -m pytest tests/test_name.py`. It runs from the folder `{}` of the project in a container without a network.",
             crate::agent::fence::inside(crate::agent::fence::PROJECT_TEXT, &clip(&self.found.output, 4000)),
             crate::agent::fence::inside(crate::agent::fence::PROJECT_TEXT, &clip(&harness, 6000)),
             if self.target.spec.directory.is_empty() { "." } else { &self.target.spec.directory },

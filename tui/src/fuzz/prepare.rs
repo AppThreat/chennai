@@ -41,6 +41,9 @@ pub struct Prepared {
 /// stay. One that a person wrote or changed goes only with `replace`.
 pub fn save(project: &Path, spec: &Spec, files: &Files, writer: Writer, replace: bool) -> Result<Prepared, String> {
     spec.check()?;
+    if spec.name == super::advisory::FOLDER {
+        return Err(format!("'{}' is where the write-ups are. Take another name", spec.name));
+    }
     if store::committed(project).join(&spec.name).join(FILE).is_file() {
         return Err(format!("the project has a fuzz target '{}' in .chennai/fuzz already. Change that one", spec.name));
     }

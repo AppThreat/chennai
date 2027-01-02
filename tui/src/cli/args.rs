@@ -1340,6 +1340,34 @@ pub enum FuzzCommand {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Write up confirmed results for the maintainers of the code: cause, who can do it, a CVSS 4.0 score,
+    /// the input with its harness, a repair and the credit. Nothing runs and nothing is sent.
+    ///
+    /// With a key for a model, the model reads the code and explains the cause and a repair.
+    Advisory {
+        /// The ids of results (default: the confirmed ones of the latest run of each target).
+        results: Vec<String>,
+        /// Project directory (default: cwd).
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// Who can hand in the input, which decides the score: network, for a service that takes it from
+        /// anyone, or local, for a program that is given a file.
+        #[arg(long, value_enum)]
+        exposure: Option<chennai::fuzz::advisory::Exposure>,
+        /// Who is named in the credit, before chennai and its version.
+        #[arg(long, value_name = "NAME")]
+        credit: Option<String>,
+        /// The folder for the write-ups (default: .chen/fuzz/advisories).
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
+        /// Ask no model, also when there is a key for one.
+        #[arg(long, default_value_t = false)]
+        template: bool,
+        #[command(flatten)]
+        model: FuzzModel,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Have a run that goes on save what it has and end. `resume` goes on with it.
     Pause {
         run: Option<String>,

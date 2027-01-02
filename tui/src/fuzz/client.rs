@@ -87,6 +87,7 @@ pub fn tools(allowed: bool) -> Vec<Value> {
         json!({ "run": text("The id of the run, or the name of its target"), "pause": { "type": "boolean" } }),
         &["run"],
     ));
+    all.push(super::advisory::tool());
     all
 }
 
@@ -110,7 +111,7 @@ pub fn call(project: &Path, allowed: bool, name: &str, input: &Value, findings: 
             };
             let found = targets::find(project, &known::known_reach(project), only.as_ref())?;
             if found.is_empty() {
-                return Ok("No function that reads input was found in Go, Rust, C or JavaScript. A program that reads a file can be a target too.".into());
+                return Ok("No function that reads input was found in a language that chennai can fuzz. A program that reads a file can be a target too.".into());
             }
             let most = number("limit").map_or(20, |l| (l as usize).clamp(1, MOST_LISTED));
             let mut out: Vec<String> = found.iter().take(most).map(words::target).collect();
@@ -133,6 +134,12 @@ pub fn call(project: &Path, allowed: bool, name: &str, input: &Value, findings: 
             let pause = input["pause"].as_bool().unwrap_or(false);
             store::ask(project, &run, if pause { Ask::Pause } else { Ask::Stop })?;
             Ok(format!("{} was asked to {}. fuzz_results with wait shows when it did.", run.id, if pause { "pause" } else { "stop" }))
+        }
+        super::advisory::TOOL => {
+            let (run, found) = store::find_result(project, text("result").ok_or("'result' is missing")?)?;
+            let told = super::advisory::Told::of(project, input)?;
+            let written = super::advisory::write(project, &run, &found, Some(&told), &Default::default())?;
+            Ok(visible(&words::written(project, &written)))
         }
         _ => Err(format!("unknown tool {name}")),
     }

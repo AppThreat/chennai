@@ -25,7 +25,7 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | `prove_bypass` | Runs your test in containers to show that an input gets through a check on the path of a recorded finding. Offered only when the person started the server with `--allow-exploits`. |
 | `prove_access` | The same for a missing owner, role or login check, or a rule of the program that can be broken. The test has to run the access checks that the route runs before its handler, or name them in `left_out` with a reason. Offered only with `--allow-exploits`. |
 | `fuzz_targets`, `fuzz_results` | The readers of input that are worth fuzzing, and the runs with their results. They run nothing. |
-| `fuzz_prepare`, `fuzz_run`, `fuzz_stop` | Write a fuzz target, run it in a container and end a run. Offered only when the person started the server with `--allow-fuzz`; [fuzzing.md](fuzzing.md) says how. |
+| `fuzz_prepare`, `fuzz_run`, `fuzz_stop`, `fuzz_advisory` | Write a fuzz target, run it in a container, end a run, and write up a confirmed result for the maintainers, on this computer only. Offered only when the person started the server with `--allow-fuzz`; [fuzzing.md](fuzzing.md) says how. |
 | `session` | What chennai keeps in `.chen` for a project and what a removal would remove. It removes nothing. |
 
 `session` cannot remove anything. To remove, use the command line as [safety.md](safety.md) says. A report from `get_report` names under its coverage what the sandbox refused an analyzer.

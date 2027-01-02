@@ -255,7 +255,7 @@ impl Data {
         }
         rows.push(Row::Head("Targets"));
         if self.targets.is_empty() {
-            rows.push(Row::Said("No function that reads input was found in Go, Rust, C or JavaScript. A program can be one: chennai fuzz prepare --help"));
+            rows.push(Row::Said("No function that reads input was found in a language that chennai can fuzz. A program can be one: chennai fuzz prepare --help"));
         }
         rows.extend((0..self.targets.len().min(TARGETS)).map(Row::Target));
         if self.targets.len() > TARGETS {

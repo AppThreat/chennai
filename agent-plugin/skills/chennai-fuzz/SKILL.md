@@ -15,6 +15,8 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 6. **Judge.** Read each confirmed result with `fuzz_results` and the code at its stack. Say who controls that input and what the effect is. A crash is not by itself a vulnerability: a command line tool that stops on a file of its own user is a defect, and a service that one request ends is a weakness. Never claim that code can be executed because memory was written out of bounds: say what was shown.
 7. **Report.** Give for each result the small input, the command that repeats it, the place and the effect, and for the run how much was tried and which targets were not. "Nothing was found in 120,000 inputs" is a result, and "the parser is safe" is not.
 
-A defect in a package is for its maintainers. Say which version it is, and how they take private reports, such as `SECURITY.md` or a private report on the page of the repository. Write a draft when the person asks, and leave sending it to them.
+A defect in a package is for its maintainers. Say which version it is, and how they take private reports, such as `SECURITY.md` or a private report on the page of the repository. Leave sending it to the person.
+
+When the person wants a write-up, read the failing code, its callers and its entry first, and call `fuzz_advisory` with the cause, who can send the input, and a repair. chennai adds the input, the harness, the numbers, a CVSS 4.0 score and the credit. Say `network` only for code that takes this very input from the network, and name that place. Without the tool, give the command `chennai fuzz advisory ID`.
 
 Never add the inputs, the corpus or the target to the history of the project without asking. For a fix, hand over to chennai-patch: the small input becomes a test.
