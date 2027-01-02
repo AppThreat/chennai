@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_place_means_the_function_around_it() {
-        let at = |text: &str, line| function_at(text, line).map(|(l, n)| (l, n));
+        let at = |text: &str, line| function_at(text, line);
         let cs = "class A\n{\n    /// Reads (one).\n    private void ReadOne(string path)\n    {\n        try\n        {\n            var d = Parse(path);\n            foreach (var x in d.All(\"y\"))\n            {\n                Use(x);\n            }\n        }\n        catch (Exception) { }\n    }\n\n    static int Two(\n        string a,\n        int b)\n    {\n        return a.Length;\n    }\n}\n";
         for line in [4, 8, 11] {
             assert_eq!(at(cs, line), Some((4, "ReadOne".into())), "{line}");
