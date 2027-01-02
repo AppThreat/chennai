@@ -71,6 +71,14 @@ pub fn save(project: &Path, spec: &Spec, files: &Files, writer: Writer, replace:
     Ok(Prepared { name: spec.name.clone(), files: store::own_files(&folder)?, folder, writer })
 }
 
+/// The target and its files as they are now, to [`save`] them again when a change makes it worse.
+pub fn as_it_is(project: &Path, prepared: &Prepared) -> Result<(Spec, Files), String> {
+    let spec = store::load(project, &prepared.name)?.spec;
+    let own = store::own_files(&prepared.folder)?.into_iter().filter(|f| f != FILE);
+    let files = own.map(|f| store::read_back(&prepared.folder.join(&f), MAX_ALL as u64).map(|bytes| (f, bytes))).collect::<Result<_, _>>()?;
+    Ok((spec, files))
+}
+
 /// A harness without a model, for a function that takes one input.
 pub fn by_template(project: &Path, target: &Target, replace: bool) -> Result<Prepared, String> {
     let (spec, files) = templates::write(project, target)?;
@@ -518,6 +526,22 @@ mod tests {
 
     fn names(files: &Files) -> Vec<&str> {
         files.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_version_that_works_can_be_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |files: &[(&str, &str)]| {
+            let (spec, files) = from_call(dir.path(), &call("rust", files, ""), "a", None).unwrap();
+            save(dir.path(), &spec, &files, Writer::Model, true).unwrap()
+        };
+        let good = made(&[("harness/Cargo.toml", "[package]"), ("harness/main.rs", "fn main() {}"), ("seeds/one", "1"), ("cases/odd", "a")]);
+        let (spec, files) = as_it_is(dir.path(), &good).unwrap();
+        made(&[("harness/Cargo.toml", "[package]"), ("harness/main.rs", "fn main("), ("seeds/one", "1"), ("cases/odd", "b"), ("cases/more", "c")]);
+        let back = save(dir.path(), &spec, &files, good.writer, true).unwrap();
+        assert_eq!(back.files, good.files);
+        assert_eq!(std::fs::read_to_string(back.folder.join("harness/main.rs")).unwrap(), "fn main() {}");
+        assert_eq!(store::load(dir.path(), "a").unwrap().writer, Writer::Model);
     }
 
     #[test]

@@ -372,15 +372,21 @@ const REPAIRS: u32 = 3;
 fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &How<'_>, first: prepare::Prepared) -> Result<(prepare::Prepared, bool), String> {
     let options = run::Options { image: how.image.map(String::from), ..Default::default() };
     let mut prepared = first;
-    let mut doubted = false;
+    // The version that worked when its doubts were told. A correction can make it worse.
+    let mut worked = None;
+    let put_back = |worked: Option<(_, _)>, writer| -> Result<Option<prepare::Prepared>, String> {
+        let Some((spec, files)) = worked else { return Ok(None) };
+        eprintln!("[fuzz] The version before that works, so it is kept. What was asked about it is still open.");
+        prepare::save(project, &spec, &files, writer, true).map(Some)
+    };
     for round in 0..=REPAIRS {
         let target = store::load(project, &prepared.name)?;
         let tried = run::try_out(project, target, &options, &ctx.cancel, &mut |what| eprintln!("[fuzz] {what}"))?;
         let wrong = match (tried.wrong, tried.doubts) {
             (Some(wrong), _) => wrong,
             // Asked once: whoever wrote it may have a reason.
-            (None, Some(doubts)) if !doubted && round < REPAIRS => {
-                doubted = true;
+            (None, Some(doubts)) if worked.is_none() && round < REPAIRS => {
+                worked = Some(prepare::as_it_is(project, &prepared)?);
                 doubts
             }
             _ => {
@@ -391,11 +397,21 @@ fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &H
         let start: Vec<&str> = wrong.lines().filter(|l| !l.trim().is_empty()).take(6).collect();
         eprintln!("[fuzz] {}", agent::markdown::visible(&start.join("\n  ")));
         if round == REPAIRS {
+            if let Some(back) = put_back(worked.take(), prepared.writer)? {
+                return Ok((back, true));
+            }
             eprintln!("[fuzz] The model did not get it right in {REPAIRS} tries. Correct it yourself, or try again with --repair.");
             break;
         }
         eprintln!("[fuzz] The model corrects it ({} of {REPAIRS}).", round + 1);
-        prepared = prepare::by_model(ctx, project, &prepare::Asked { repair: Some(&wrong), ..*asked }, &mut |what| eprintln!("[fuzz] {what}"))?;
+        let next = prepare::by_model(ctx, project, &prepare::Asked { repair: Some(&wrong), ..*asked }, &mut |what| eprintln!("[fuzz] {what}"));
+        prepared = match next {
+            Ok(next) => next,
+            Err(why) => {
+                let back = put_back(worked.take(), prepared.writer)?.ok_or(why)?;
+                return Ok((back, true));
+            }
+        };
     }
     Ok((prepared, false))
 }
