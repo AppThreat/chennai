@@ -1,0 +1,22 @@
+tui/tests/fuzz.rs
+  s_82116b7ae85d2f::t_83ed80a5b5f2a5 402
+  s_82116b7ae85d2f::t_ca61803faa660e 386-401,403-413
+tui/src/fuzz/node.mjs
+  s_82116b7ae85d2f::t_fa54827daf12bc 84-87,130-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b6bd31bf53567766001f74321cbcb621af5fbff",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
