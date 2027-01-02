@@ -256,8 +256,8 @@ pub struct Asked<'a> {
 }
 
 /// The most of the code of the function that the model is given, in lines and bytes.
-const MOST_LINES: usize = 260;
-const MOST_CODE: usize = 20 * 1024;
+const MOST_LINES: usize = 500;
+const MOST_CODE: usize = 32 * 1024;
 
 /// The code from the first line of the function on, with its comment and the numbers of the lines. A model
 /// that has to ask for it takes many turns to page through a long file.
@@ -431,6 +431,11 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     };
     let mut dispatch = |call_id: &str, tool: &str, input: &Value| -> (ToolExecResult, bool) {
         if tool != ANSWER {
+            let lines = match (input["start"].as_u64(), input["end"].as_u64()) {
+                (Some(from), Some(to)) => format!(" {from}-{to}"),
+                (Some(from), None) => format!(" from {from}"),
+                _ => String::new(),
+            };
             let what = input.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or_default();
             if tool == mentor::HELP || tool == mentor::FACTS {
                 let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
@@ -440,7 +445,7 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
                 let is_error = answer.is_err();
                 return (ToolExecResult { call_id: call_id.into(), content: answer.unwrap_or_else(|e| e), is_error }, false);
             }
-            tell(&format!("the model uses {} {}", crate::agent::markdown::visible(tool), crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(what), 100))));
+            tell(&format!("the model uses {} {}{lines}", crate::agent::markdown::visible(tool), crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(what), 100))));
             reads += 1;
             let (note, refused) = reading(reads);
             if refused {
@@ -539,12 +544,12 @@ mod tests {
     #[test]
     fn a_model_gets_the_code_and_cannot_read_for_ever() {
         let dir = tempfile::tempdir().unwrap();
-        let text: String = (1..=900).map(|n| if n == 400 { "export function parse(text) {\n".into() } else { format!("// line {n}\n") }).collect();
+        let text: String = (1..=1200).map(|n| if n == 400 { "export function parse(text) {\n".into() } else { format!("// line {n}\n") }).collect();
         std::fs::write(dir.path().join("a.js"), text).unwrap();
         let target = Target { name: "parse".into(), function: "parse".into(), file: "a.js".into(), line: Some(400), language: Language::Javascript, ..Default::default() };
         let told = objective(dir.path(), &Asked { name: "parse", known: Some(&target), ..Default::default() });
         assert!(told.contains("400 export function parse(text) {\n401 // line 401"), "{told}");
-        assert!(told.contains("385 // line 385") && !told.contains("\n384 ") && !told.contains("\n700 "), "{told}");
+        assert!(told.contains("385 // line 385") && !told.contains("\n384 ") && told.contains("\n700 ") && !told.contains("\n900 "), "{told}");
 
         assert_eq!(reading(1), (None, false));
         assert!(reading(ENOUGH).0.unwrap().contains(ANSWER) && !reading(ENOUGH).1);

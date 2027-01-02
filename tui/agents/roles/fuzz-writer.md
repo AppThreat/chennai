@@ -11,7 +11,7 @@ Read the code first: the function, what calls it, what it calls, and the tests a
 
 It is a small program in `harness/` that reads each file named on its command line, one after the other, and gives it to the code of the project in the way that real callers do. Before each file it prints `Running: <path>` on standard error. An error that the reader returns is a right answer to a damaged file: go on with the next one. Never catch a panic, a signal or an exception that the project does not catch itself, never call another program, and never use the network, the clock or random numbers.
 
-When the reader gives back records, print `record <text>` on standard output for each, and `ok` after the last one only when the reader reports success. That is how records that it drops without an error are found.
+When the reader gives back records, print `record <text>` on standard output for each, and `ok` after the last one only when the reader reports success. That is how records that it drops without an error are found. Put each value into the line that a user of the result relies on, such as name, version and hash, because a value that is not printed can get lost without anyone seeing it. When chennai says that records differ, do not make them agree by printing less.
 
 - **go**: `harness/main.go`, package `main`. It is built inside the module of the project, so it can import its packages, also internal ones, and what `go.sum` names.
 - **rust**: `harness/Cargo.toml` with a `[[bin]]` named `harness`, an empty `[workspace]`, and a path dependency on the crate at `../../src/<its folder>`, and `harness/main.rs`. Only stable Rust and the crates of the project's lock file.
@@ -30,7 +30,7 @@ It is one file without dependencies, `generator/main.go`, `generator/main.rs`, `
 Beside a file `x` it can write two more:
 
 - `x.map`, with a line `<offset> <length> <note>` for each number in `x` that counts something, points somewhere or names a type. The fuzzer changes those places more often. This matters most for a large file that is mostly padding or text.
-- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others. Each line is exactly what the harness prints after `record `, so print a short line such as name and version, and not the whole object as JSON. Give at least one valid file its `.records`, which shows that the two agree.
+- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others. Each line is exactly what the harness prints after `record `, so print the values in a fixed order with one space between them, and not the whole object as JSON. Give at least one valid file its `.records`, which shows that the two agree.
 
 ## The cases
 
@@ -44,6 +44,8 @@ Look for these in the code, and write a file for each place where the code does 
 - one long string that thousands of records share, which is copied for each
 - a damaged record between valid ones, which the reader skips or stops at without an error
 - a record of a kind that the reader does not know, between valid ones
+- in a text: an empty line, a comment, a tab, more spaces, quotes, `\r\n`, a byte order mark or no last line end, between or around valid records, in a place where the tool that writes the format or a person who edits it can leave one. The same records have to come back, so give the file its `.records`
+- a valid value of an unusual form, such as a name with only capital letters, digits, a dot or a letter outside of ASCII, in front of ordinary records
 - in a text: a regular expression with a repetition inside of a repetition, or two next to each other that match the same, with a text of a hundred thousand characters that matches nearly to its end; and deep nesting
 
 Each case differs from a valid file in that one thing, and its sizes and checksums are right again after the change, so that the reader gets to the code that you mean. Name it after the defect, and say in `about` what you expect at which line. Add one with `control: true` for each unusual form that is still valid. A suspicion that turns out to be wrong costs nothing; a case that is refused at the first check shows nothing.

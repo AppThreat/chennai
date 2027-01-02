@@ -825,7 +825,11 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
         }
         let failed = match (&ran.kind, missing.is_empty()) {
             (Some(_), _) => Some(ran.summary.clone()),
-            (None, false) => Some(format!("{} records are missing, such as {}", missing.len(), missing[0])),
+            (None, false) => {
+                let printed = said.lines().find(|l| l.starts_with("record ") && !input.records.iter().flatten().any(|e| l[7..].trim() == e));
+                let printed = printed.map_or(String::new(), |l| format!(", and the harness prints `{}`", l.chars().take(200).collect::<String>()));
+                Some(format!("{} records are missing, such as {}{printed}", missing.len(), missing[0]))
+            }
             _ if input.control && ran.exit != "0" => Some(format!("the harness ended with status {}", ran.exit)),
             _ => None,
         };
