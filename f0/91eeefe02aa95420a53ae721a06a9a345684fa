@@ -1,0 +1,20 @@
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_ee1d48fc41e2cf 75-76,156
+  s_82116b7ae85d2f::t_4e4010f183e0cd 157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f091eeefe02aa95420a53ae721a06a9a345684fa",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
