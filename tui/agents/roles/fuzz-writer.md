@@ -30,7 +30,7 @@ It is one file without dependencies, `generator/main.go`, `generator/main.rs`, `
 Beside a file `x` it can write two more:
 
 - `x.map`, with a line `<offset> <length> <note>` for each number in `x` that counts something, points somewhere or names a type. The fuzzer changes those places more often. This matters most for a large file that is mostly padding or text.
-- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others.
+- `x.records`, with one line for each record that a reader has to report if it reports success. For a file with one damaged record these are the others. Each line is exactly what the harness prints after `record `, so print a short line such as name and version, and not the whole object as JSON. Give at least one valid file its `.records`, which shows that the two agree.
 
 ## The cases
 

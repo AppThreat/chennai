@@ -556,6 +556,23 @@ pub fn lost(records: Option<&Vec<String>>, said: &str) -> Vec<String> {
     out
 }
 
+/// Whether the harness prints at least one of these records as it is expected.
+fn some_read(expected: &[String], said: &str) -> bool {
+    said.lines().filter_map(|l| l.strip_prefix("record ")).any(|l| expected.iter().any(|e| e == l.trim()))
+}
+
+/// Why records that are missing may only be written in another way, where no record was ever seen as expected.
+fn other_form(missing: &[String], said: &str) -> Option<String> {
+    let first = missing.first()?;
+    let printed = said.lines().find_map(|l| l.strip_prefix("record "))?;
+    let short = |text: &str| crate::agent::markdown::visible(&text.chars().take(160).collect::<String>());
+    Some(format!(
+        "{OTHER_FORM}: it has `{}` and the harness prints `record {}`. Write both the same way, and give a valid file its `.records` too",
+        short(first),
+        short(printed)
+    ))
+}
+
 /// Says when to stop: the person ended chennai, or another chennai asked for it.
 struct Watch {
     flag: Arc<AtomicBool>,
@@ -751,11 +768,12 @@ pub fn try_out(project: &Path, target: Target, options: &Options, cancel: &Atomi
     for case in run.cases.iter().filter(|c| c.control) {
         wrong.extend(case.failed.as_ref().map(|why| format!("The valid file {} fails: {why}", case.name)));
     }
-    wrong.extend(run.notes.iter().filter(|n| n.contains(REFUSED)).cloned());
+    wrong.extend(run.notes.iter().filter(|n| n.contains(REFUSED) || n.contains(OTHER_FORM)).cloned());
     Ok((!wrong.is_empty()).then(|| wrong.join("\n")))
 }
 
 const REFUSED: &str = "said to be valid and the reader refuses";
+const OTHER_FORM: &str = "expects records in a form that the harness never prints";
 
 /// The valid files and the cases, each once.
 fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Result<Vec<Candidate>, String> {
@@ -780,12 +798,24 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
     let mut candidates = Vec::new();
     // A harness that says `ok` for one file says by its silence that it did not read another.
     let (mut read, mut refused) = (0, Vec::new());
+    let mut otherwise: Vec<(&str, String)> = Vec::new();
+    let shown = all.iter().enumerate().any(|(number, input)| {
+        let said = ended.get(&(number as u64)).map_or(String::new(), |ran| text_at(&out.join(format!("{}.stdout", ran.kept))));
+        input.records.as_ref().is_some_and(|expected| some_read(expected, &said))
+    });
     for (number, input) in all.iter().enumerate() {
         let Some(ran) = ended.get(&(number as u64)) else {
             return Err(format!("{} was not tried: {}", input.name, last_lines(&step.output, 5)));
         };
         let said = text_at(&out.join(format!("{}.stdout", ran.kept)));
-        let missing = lost(input.records.as_ref(), &said);
+        let mut missing = lost(input.records.as_ref(), &said);
+        if !shown
+            && !input.control
+            && let Some(why) = other_form(&missing, &said)
+        {
+            otherwise.push((input.name.as_str(), why));
+            missing.clear();
+        }
         if input.control && said.lines().any(|l| l.trim() == "ok") {
             read += 1;
         } else if input.control && ran.kind.is_none() && ran.exit == "0" {
@@ -828,6 +858,11 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
     if (read > 0 || refused.iter().any(|r| r.contains(" ("))) && !refused.is_empty() {
         let some = crate::agent::markdown::visible(&refused.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
         run.notes.push(format!("{} files are {REFUSED} them: {some}", refused.len()));
+    }
+    if let Some((name, why)) = otherwise.first() {
+        let more = otherwise.len() - 1;
+        let more = if more == 0 { String::new() } else { format!(" (and {more} more)") };
+        run.notes.push(format!("{name}{more} {why}"));
     }
     bench.start_ms.store(run.start_ms, Ordering::Relaxed);
     run.executions += all.len() as u64;
@@ -1077,4 +1112,24 @@ pub fn native_line(line: &str, go: bool) -> Option<(u64, Option<String>)> {
     let executions = digits(line.strip_prefix('#')?).parse().ok()?;
     let edges = line.split("cov: ").nth(1).map(digits).filter(|n| !n.is_empty());
     Some((executions, edges.map(|n| format!("{n} places in the code were reached"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_in_another_form_is_not_a_lost_one() {
+        let expected = vec!["gem 1.2.3".to_string()];
+        let json = "record {\"name\":\"gem\",\"version\":\"1.2.3\"}\nok\n";
+        let missing = lost(Some(&expected), json);
+        assert_eq!(missing, expected);
+        assert!(!some_read(&expected, json));
+        let why = other_form(&missing, json).expect("the forms differ");
+        assert!(why.contains("gem 1.2.3") && why.contains("record {"), "{why}");
+        // Nothing was printed, so the record is gone in every form.
+        assert_eq!(other_form(&missing, "ok\n"), None);
+        assert_eq!(other_form(&[], json), None);
+        assert!(some_read(&expected, "record gem 1.2.3\nok\n"));
+    }
 }
