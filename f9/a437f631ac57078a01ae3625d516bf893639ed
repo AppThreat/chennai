@@ -1,0 +1,51 @@
+tui/src/fuzz/drivers/ruby.rb
+  s_82116b7ae85d2f::t_3d56e4f0ad6851 37-46,173-175
+tui/src/fuzz/judge.rs
+  s_82116b7ae85d2f::t_c590bc0058625c 392-401,420,432-434
+tui/src/fuzz/drivers/node.mjs
+  s_82116b7ae85d2f::t_3d56e4f0ad6851 190-197,259-260
+tui/src/fuzz/advisory.rs
+  s_82116b7ae85d2f::t_c590bc0058625c 84
+fuzz-runner/src/run.rs
+  s_82116b7ae85d2f::t_c590bc0058625c 291,438-441
+tui/tests/fuzz.rs
+  s_82116b7ae85d2f::t_5ba08cbead0422 178-220
+tui/src/fuzz/finding.rs
+  s_82116b7ae85d2f::t_c590bc0058625c 47
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_c590bc0058625c 42,67,122
+tui/src/fuzz/drivers/python.py
+  s_82116b7ae85d2f::t_3d56e4f0ad6851 160-168,308-310
+  s_82116b7ae85d2f::t_4f829ccb93aabb 13
+tui/src/fuzz/drivers/Driver.cs
+  s_82116b7ae85d2f::t_4f829ccb93aabb 113-123,149,208-212
+tui/src/fuzz/drivers/Driver.java
+  s_82116b7ae85d2f::t_4f829ccb93aabb 329-339,448-451
+fuzz-runner/src/failure.rs
+  s_82116b7ae85d2f::t_5ba08cbead0422 361-362
+  s_82116b7ae85d2f::t_c590bc0058625c 21-22,32,38,51,97-104,106-113,123,132-140,252-253,569,720-724,736
+  s_82116b7ae85d2f::t_4f829ccb93aabb 105,725-735
+  s_82116b7ae85d2f::t_68284653219d3d 737
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_eb78605f098ee5 3,162
+fuzz-runner/src/run/search.rs
+  s_82116b7ae85d2f::t_5dca61985aef4e 133
+tui/agents/roles/fuzz-writer.md
+  s_82116b7ae85d2f::t_8214e15433d4e2 48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f9a437f631ac57078a01ae3625d516bf893639ed",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
