@@ -35,6 +35,8 @@ pub struct Candidate {
     pub output: String,
     pub records: Option<Vec<String>>,
     pub lost: Vec<String>,
+    /// See [`Found::accepted`].
+    pub accepted: Option<bool>,
 }
 
 pub fn end_of(output: &str) -> String {
@@ -70,6 +72,7 @@ impl Candidate {
             output: output.into(),
             records: None,
             lost: Vec::new(),
+            accepted: None,
         })
     }
 
@@ -102,6 +105,7 @@ impl Candidate {
             output: found.output.clone(),
             records: None,
             lost: found.lost.clone(),
+            accepted: found.accepted,
         }
     }
 
@@ -125,6 +129,7 @@ impl Candidate {
             memory_kb: self.ran.kilobytes,
             output: start_of(&self.output),
             lost: self.lost.clone(),
+            accepted: self.accepted,
         }
     }
 }

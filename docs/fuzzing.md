@@ -81,6 +81,10 @@ A target is a folder in `.chen/fuzz`. Read it, and change it where you know bett
 | `seeds/` | Valid files to start from, with the files that tests of the project give to the same function. `seed_directory` in `target.toml` names a folder of the project instead |
 | `cases/` | One file for each suspected defect, and valid ones to compare with |
 
+A file keeps its name for the reader, because many readers go by it. What stands before a `~` only tells files apart: `crlf~package.json` and `deep~package.json` are both `package.json` to the reader.
+
+A file `x.records` beside `x` lists the records that a reader has to report, one in a line. When the reader says that it succeeded and one is missing, that is a failure too. `accepted = true` in the list of cases says that the tool that owns the format accepts the file. Losses from such files come first, and those from files with `accepted = false` are kept as information. chennai takes this from whoever wrote the case and does not check it.
+
 Good valid files matter more than time: give one for each version and variant of the format. A target can also have a generator that makes them.
 
 Before chennai runs a harness that a model wrote, or that changed since you last agreed, it lists the files and asks. `--accept-harness` answers yes for a run without a terminal, so read them first. To share a target with others, move its folder to `.chennai/fuzz/` and commit it. chennai never adds anything to your repository itself.

@@ -81,6 +81,8 @@ pub struct Input {
     pub records: Option<Vec<String>>,
     /// How it failed in an earlier run.
     pub signature: Option<String>,
+    /// See [`super::Found::accepted`].
+    pub accepted: Option<bool>,
     /// The name of the file as the reader gets it. Empty when it has none.
     pub given: String,
 }
@@ -312,7 +314,7 @@ pub fn build(
             let path = given.join(&name);
             write(&path, store::read_back(&input, MOST_INPUT)?)?;
             let records = Some(found.lost).filter(|l| !l.is_empty());
-            cases.push(Input { about: "the input that failed before".into(), name, control: false, path, records, signature: Some(found.signature), given: seen_name(&found.name) });
+            cases.push(Input { about: "the input that failed before".into(), name, control: false, path, records, signature: Some(found.signature), accepted: found.accepted, given: seen_name(&found.name) });
         }
     }
     notes.dedup();
@@ -394,7 +396,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
             let path = folder.join(&name);
             let records = PathBuf::from(format!("{}.records", path.display()));
             let records = records.is_file().then(|| text_at(&records).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect());
-            out.push(Input { about: name.clone(), given: seen_name(&name), name, control, path, records, signature: None });
+            out.push(Input { about: name.clone(), given: seen_name(&name), name, control, path, records, signature: None, accepted: None });
         }
         Ok(out)
     };
@@ -417,7 +419,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
     for case in &mut cases {
         let is = |c: &&super::spec::Case| c.file == case.name || (meant(&c.file, &case.name) && names.iter().filter(|n| meant(&c.file, n)).count() == 1);
         if let Some(said) = spec.cases.iter().find(is) {
-            (case.about, case.control) = (said.about.clone(), said.control);
+            (case.about, case.control, case.accepted) = (said.about.clone(), said.control, said.accepted);
         }
     }
     let missing: Vec<&str> = spec.cases.iter().map(|c| c.file.as_str()).filter(|f| !names.iter().any(|n| meant(f, n))).collect();
@@ -429,7 +431,7 @@ fn inputs(spec: &Spec, work: &Path, more: &[PathBuf], given: &Path) -> Result<(V
         let name = file.file_name().map_or_else(|| "input".into(), |n| n.to_string_lossy().into_owned());
         let path = given.join(format!("more-{number}"));
         write(&path, store::read_back(&crate::shared::places::resolved(file), MOST_INPUT)?)?;
-        cases.push(Input { about: format!("the file {name}"), given: seen_name(&name), name, control: false, path, records: None, signature: None });
+        cases.push(Input { about: format!("the file {name}"), given: seen_name(&name), name, control: false, path, records: None, signature: None, accepted: None });
     }
     Ok((seeds, cases))
 }
@@ -775,7 +777,9 @@ fn steps(
             None => run.results.push(found),
         }
     }
-    run.results.sort_by(|a, b| (a.verdict, &a.signature).cmp(&(b.verdict, &b.signature)));
+    // What is lost from a valid file comes before what is lost from a damaged one.
+    let order = |f: &super::Found| (f.verdict, f.accepted == Some(false));
+    run.results.sort_by(|a, b| (order(a), &a.signature).cmp(&(order(b), &b.signature)));
     let stopped = cancel.load(Ordering::Relaxed) || asked == Some(Ask::Stop);
     run.state = if stopped { State::Stopped } else { State::Done };
     run.ended_by = match (stopped, run.ended_by.as_str()) {
@@ -921,6 +925,7 @@ fn check(bench: &Bench, run: &mut Run, folder: &Path, cancel: &AtomicBool) -> Re
             let mut made = Candidate::new(folder, &bytes, &format!("{origin} {}: {}", input.name, input.about), ran, &output)?.named(&input.given);
             if ran.kind.is_none() {
                 made.lose(missing, input.records.clone(), &said);
+                made.accepted = input.accepted;
                 let name = format!("lost_result|{}", input.name);
                 made.ran.signature = input.signature.clone().unwrap_or(name);
             }
@@ -1266,6 +1271,7 @@ mod tests {
             control: false,
             path: PathBuf::new(),
             records,
+            accepted: None,
             signature: None,
             given: String::new(),
         };

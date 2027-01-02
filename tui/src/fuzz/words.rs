@@ -63,6 +63,12 @@ pub fn effect(found: &Found) -> &'static str {
         "sanitizer" | "crash" | "panic" => "The program ends, or the thread that reads the input does.",
         "hang" => "The program keeps a processor busy and does not come back.",
         "memory" => "A small input takes so much memory that the program, or others beside it, can be ended.",
+        "lost_result" if found.accepted == Some(false) => {
+            "The tool that owns the format does not accept such a file, by the word of the case, so it matters where someone damages files on purpose."
+        }
+        "lost_result" if found.accepted == Some(true) => {
+            "The tool that owns the format accepts such a file, by the word of the case, and whoever relies on the result does not learn that it is incomplete."
+        }
         "lost_result" => "Whoever relies on the result does not learn that it is incomplete.",
         _ => "Two readers of the same input come to different results, so a check in one says nothing about the other.",
     }
@@ -73,6 +79,7 @@ pub fn severity(found: &Found, untrusted: bool) -> Severity {
     match found.kind.as_str() {
         _ if found.corrupts_memory() && untrusted => Severity::High,
         "check" if matches!(found.cwe.as_str(), "CWE-1321" | "CWE-78" | "CWE-88" | "CWE-22" | "CWE-918") => Severity::Medium,
+        "lost_result" if found.accepted == Some(false) => Severity::Info,
         "lost_result" | "difference" | "check" => Severity::Low,
         _ => Severity::Medium,
     }
@@ -94,7 +101,8 @@ pub fn title(run: &Run, found: &Found) -> String {
         "difference" => "Different results",
         _ => "Crash",
     };
-    format!("{what} in {place} on a damaged input")
+    let input = if found.accepted == Some(true) { "a valid" } else { "a damaged" };
+    format!("{what} in {place} on {input} input")
 }
 
 pub fn where_is(found: &Found) -> String {
@@ -295,4 +303,22 @@ pub fn target(target: &Target) -> String {
 
 pub fn not_allowed() -> &'static str {
     NOT_ALLOWED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loss_from_a_file_that_its_tool_refuses_counts_less() {
+        let of = |accepted| {
+            let found = Found { kind: "lost_result".into(), accepted, ..Found::default() };
+            (severity(&found, false), effect(&found).contains("by the word of the case"), title(&Run::default(), &found))
+        };
+        let (severity, said, title) = of(Some(true));
+        assert!(severity == Severity::Low && said && title.ends_with("on a valid input"), "{title}");
+        let (severity, said, title) = of(Some(false));
+        assert!(severity == Severity::Info && said && title.ends_with("on a damaged input"), "{title}");
+        assert!(matches!(of(None), (Severity::Low, false, _)));
+    }
 }

@@ -150,6 +150,9 @@ pub struct Case {
     /// A valid file, which has to be read.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub control: bool,
+    /// Whether the tool that owns the format accepts the file and reads its `.records` from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
 }
 
 /// A name that can be a folder and an argument.

@@ -120,7 +120,8 @@ the project, a generator of valid files, and files with one suspected defect eac
                         "properties": {
                             "file": step("The name of the file that the generator writes into the folder of cases, or of one in cases/"),
                             "about": step("The suspected defect, and where in the code"),
-                            "control": { "type": "boolean", "description": "It is valid and has to be read" }
+                            "control": { "type": "boolean", "description": "It is valid and has to be read" },
+                            "accepted": { "type": "boolean", "description": "For a case with .records: whether the tool that owns the format accepts this very file and gets these records from it. False for a file that it refuses or reads in another way" }
                         },
                         "required": ["file", "about"]
                     }
@@ -165,7 +166,7 @@ pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Targe
     for case in list("cases") {
         let (file, about) = (case["file"].as_str().unwrap_or_default(), case["about"].as_str().unwrap_or_default());
         let file = file.trim_start_matches("cases/").to_string();
-        spec.cases.push(Case { file, about: about.into(), control: case["control"].as_bool().unwrap_or(false) });
+        spec.cases.push(Case { file, about: about.into(), control: case["control"].as_bool().unwrap_or(false), accepted: case["accepted"].as_bool() });
     }
     let (mut files, mut total): (Files, usize) = (Vec::new(), 0);
     for file in list("files") {
@@ -512,7 +513,7 @@ mod tests {
 
     fn call(language: &str, files: &[(&str, &str)], build: &str) -> Value {
         let files: Vec<Value> = files.iter().map(|(path, content)| json!({"path": path, "content": content})).collect();
-        json!({"language": language, "files": files, "build": build, "cases": [{"file": "cases/odd", "about": "odd"}]})
+        json!({"language": language, "files": files, "build": build, "cases": [{"file": "cases/odd", "about": "odd", "accepted": false}]})
     }
 
     fn names(files: &Files) -> Vec<&str> {
@@ -525,7 +526,8 @@ mod tests {
         let files = [("harness/Cargo.toml", "[package]"), ("harness/main.rs", "fn main() {}"), ("seeds/a", "a")];
         let (spec, _) = from_call(dir.path(), &call("rust", &files, "cargo build --manifest-path harness/Cargo.toml"), "a", None).unwrap();
         assert_eq!(spec.build.command, "");
-        assert_eq!(spec.cases[0].file, "odd");
+        assert_eq!((spec.cases[0].file.as_str(), spec.cases[0].accepted), ("odd", Some(false)));
+        assert_eq!(super::super::spec::Spec::read(&spec.write()).unwrap().cases, spec.cases);
         let wrong = from_call(dir.path(), &call("rust", &files[1..], ""), "a", None).unwrap_err();
         assert!(wrong.contains("harness/Cargo.toml"), "{wrong}");
         assert!(from_call(dir.path(), &call("javascript", &[("target.toml", "")], ""), "a", None).is_err());

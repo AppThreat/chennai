@@ -121,6 +121,9 @@ pub struct Found {
     /// The records that a reader left out without an error.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost: Vec<String>,
+    /// Whether the tool that owns the format accepts the file, by the word of who wrote the case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
 }
 
 impl Found {
