@@ -250,7 +250,7 @@ net="net$(dotnet --version | cut -d. -f1,2)"
 # The library of F# comes with the SDK, as a package.
 for p in "$(dirname "$(readlink -f "$(command -v dotnet)")")"/sdk/*/FSharp/library-packs/*.nupkg; do if [ -f "$p" ]; then cp "$p" /work/packages/nuget/; fi; done
 find /work/src -type d -name obj -prune -exec rm -rf {{}} +
-find /work/src \( -name '*.??proj' -o -name 'Directory.Build.*' \) -exec sed -i -E "s#<TargetFrameworks?([^>]*)>[^<]*</TargetFrameworks?>#<TargetFramework\1>$net</TargetFramework>#" {{}} +
+find /work/src \( -name '*.??proj' -o -name 'Directory.Build.*' \) -exec sed -i -E "s#<TargetFrameworks?([^>]*)>[^<]*</TargetFrameworks?>#<TargetFramework\1>$net</TargetFramework>#; s#<(SelfContained|Publish(SingleFile|Trimmed|ReadyToRun|Aot)|PackAsTool)( [^>]*)?> *[Tt]rue *<#<\1\3>false<#" {{}} +
 project=$(ls '{directory}'/*.{project} 2> /dev/null | head -n 1)
 [ -n "$project" ] || project=$(ls '{directory}'/*.??proj 2> /dev/null | head -n 1)
 if [ -n "$project" ]; then reference="<ProjectReference Include=\"$project\" />"; else reference="<Compile Include=\"{directory}/**/*.cs\" />"; fi
@@ -267,7 +267,7 @@ cat > harness.csproj <<END
   <ItemGroup><Compile Include="/work/Driver.cs;/work/target/harness/**/*.cs" />$reference</ItemGroup>
 </Project>
 END
-dotnet build harness.csproj -v q -nologo -clp:NoSummary -o /work/bin/out --source /work/packages/nuget -p:NuGetAudit=false -p:SignAssembly=false -p:TreatWarningsAsErrors=false -p:WarningLevel=0 -p:RestoreLockedMode=false -p:DeterministicSourcePaths=false -p:ContinuousIntegrationBuild=false -p:DebugType=portable -p:SelfContained=false -p:PublishAot=false -p:IsTrimmable=false -p:CustomAfterMicrosoftCommonTargets=/work/bin/harness/after.targets
+dotnet build harness.csproj -v q -nologo -clp:NoSummary -o /work/bin/out --source /work/packages/nuget -p:NuGetAudit=false -p:SignAssembly=false -p:TreatWarningsAsErrors=false -p:WarningLevel=0 -p:RestoreLockedMode=false -p:DeterministicSourcePaths=false -p:ContinuousIntegrationBuild=false -p:DebugType=portable -p:SelfContained=false -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -p:PackAsTool=false -p:ValidateExecutableReferencesMatchSelfContained=false -p:PublishAot=false -p:IsTrimmable=false -p:CustomAfterMicrosoftCommonTargets=/work/bin/harness/after.targets
 "#
     );
     if generates {

@@ -622,6 +622,11 @@ fn corrected(ctx: &AgentCtx, project: &Path, asked: &prepare::Asked<'_>, how: &H
             eprintln!("[fuzz] The model did not get it right in {REPAIRS} tries. Correct it yourself, or try again with --repair.");
             break;
         }
+        // chennai writes the project file for .NET, so no model can change which packages it needs.
+        if wrong.contains("error NU110") && worked.is_none() {
+            eprintln!("[fuzz] The build needs packages that are not on this computer, which a model cannot correct. `dotnet restore` in the project gets most of them, and then --repair tries again.");
+            break;
+        }
         eprintln!("[fuzz] The model corrects it ({} of {REPAIRS}).", round + 1);
         let next = prepare::by_model(ctx, project, &prepare::Asked { repair: Some(&wrong), ..*asked }, &mut |what| eprintln!("[fuzz] {what}"));
         prepared = match next {

@@ -15,6 +15,7 @@ use crate::shared::places;
 use serde_json::{Value, json};
 use regex::Regex;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -218,6 +219,12 @@ pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Targe
     if has(needs) && matches!(language, Language::Go | Language::Rust | Language::Javascript) || languages::driver(language).is_some() && has(needs) {
         spec.build.command.clear();
     }
+    if let Some((name, _)) = files.iter().find(|(name, _)| language == Language::Dotnet && name.ends_with("proj") && !name.starts_with("seeds/") && !name.starts_with("cases/")) {
+        return Err(format!("{name} would not be used: chennai writes the project file of the harness itself, with a reference to the project in 'directory'. Leave it out"));
+    }
+    if let Some((name, lines)) = copied(project, &spec.file, &files) {
+        return Err(format!("{name} repeats {lines} lines of {}. That would test the copy, and not the code of the project. Call the function where it is, and say so in 'about' when that cannot work", spec.file));
+    }
     if !has("generator/") && !has("seeds/") {
         return Err("there is no valid file to start from: write a generator, or files in seeds/, or name files of the project in seed_files".into());
     }
@@ -245,6 +252,33 @@ pub fn from_call(project: &Path, input: &Value, name: &str, known: Option<&Targe
     }
     spec.check()?;
     Ok((spec, files))
+}
+
+/// The file of a harness that repeats a part of the code it is to test, and how many lines.
+fn copied(project: &Path, source: &str, files: &Files) -> Option<(String, usize)> {
+    /// Fewer can be the same by chance, such as a licence or the names that both import.
+    const MANY: usize = 12;
+    let lines = |text: &str| -> Vec<String> {
+        let all = text.lines().map(str::trim).filter(|l| l.len() > 2 && !["//", "#", "*", "/*", "import ", "using ", "from ", "use "].iter().any(|s| l.starts_with(s)));
+        all.map(String::from).collect()
+    };
+    let code = std::fs::read(project.join(source)).ok().filter(|_| is_inside(source))?;
+    let code = lines(&String::from_utf8_lossy(&code));
+    let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, line) in code.iter().enumerate() {
+        places.entry(line).or_default().push(at);
+    }
+    files.iter().filter(|(name, _)| name.starts_with("harness/")).find_map(|(name, bytes)| {
+        let own = lines(&String::from_utf8_lossy(bytes));
+        // The longest part that is the same in both, line after line.
+        let (mut before, mut most): (HashMap<usize, usize>, usize) = (HashMap::new(), 0);
+        for line in &own {
+            let ends: HashMap<usize, usize> = places.get(line.as_str()).into_iter().flatten().map(|at| (at + 1, before.get(at).copied().unwrap_or(0) + 1)).collect();
+            most = most.max(ends.values().copied().max().unwrap_or(0));
+            before = ends;
+        }
+        (most >= MANY).then(|| (name.clone(), most))
+    })
 }
 
 /// Text of the project, which cannot end its own quotation.
@@ -575,6 +609,22 @@ mod tests {
         assert_eq!(back.files, good.files);
         assert_eq!(std::fs::read_to_string(back.folder.join("harness/main.rs")).unwrap(), "fn main() {}");
         assert_eq!(store::load(dir.path(), "a").unwrap().writer, Writer::Model);
+    }
+
+    #[test]
+    fn a_harness_that_repeats_the_code_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let code: String = (0..30).map(|n| format!("    value_{n} = read(data, {n})\n")).collect();
+        std::fs::write(dir.path().join("read.py"), format!("import os\n\ndef parse(data):\n{code}")).unwrap();
+        let harness = |text: &str| vec![("harness/harness.py".to_string(), text.as_bytes().to_vec())];
+        let same = |text: &str| copied(dir.path(), "read.py", &harness(text));
+        assert_eq!(same("from read import parse\n\ndef fuzz(data, path):\n    parse(data)\n"), None);
+        assert_eq!(same(&format!("def fuzz(data, path):\n{}", code.replace("    ", "\t"))), Some(("harness/harness.py".into(), 30)));
+        // A few lines, or the same ones in another order, are no copy.
+        let some: Vec<&str> = code.lines().collect();
+        assert_eq!(same(&some[..8].join("\n")), None);
+        assert_eq!(same(&some.iter().rev().copied().collect::<Vec<_>>().join("\n")), None);
+        assert_eq!(copied(dir.path(), "../read.py", &harness(&code)), None);
     }
 
     #[test]
