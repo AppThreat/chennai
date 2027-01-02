@@ -418,7 +418,6 @@ fn started(project: &Path, args: &[&str]) -> std::process::Child {
     }
 }
 
-#[cfg(unix)]
 fn latest(project: &Path) -> Value {
     json(&fuzz(project, &["list", "--json"]))["runs"][0].clone()
 }

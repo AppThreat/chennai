@@ -1836,7 +1836,7 @@ mod tests {
     /// Wait for `done`. A program that another test starts has the locks of this one too, until it runs.
     fn until(done: impl Fn() -> bool) {
         let start = Instant::now();
-        while !done() && start.elapsed() < Duration::from_secs(10) {
+        while !done() && start.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
