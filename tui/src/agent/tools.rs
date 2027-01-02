@@ -16,6 +16,9 @@ pub fn session_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
         (true, None) => all_tool_definitions(),
         (false, None) => non_atom_tool_definitions(),
     };
+    if ctx.engine.is_some() || ctx.backend.is_some() {
+        tools.push(super::mentor::help_tool());
+    }
     tools.append(&mut crate::fuzz::client::tools(ctx.fuzz));
     tools
 }
@@ -100,8 +103,8 @@ pub fn non_atom_tool_definitions() -> Vec<Value> {
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
 pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
     // Every definition is sent with every turn, so only what one claim needs is here.
-    const READ_ONLY: [&str; 11] = [
-        "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
+    const READ_ONLY: [&str; 12] = [
+        super::mentor::HELP, "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
         "atom_reaches", "atom_trace_back", "atom_access_map", "atom_detail", "ripgrep", "read_file",
     ];
     session_tool_definitions(ctx)

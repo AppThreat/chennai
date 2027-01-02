@@ -1,5 +1,6 @@
 //! Writing a target: by a template, or by a model. Nothing of it is run here.
 
+use super::known;
 use super::spec::{Case, FILE, Language, Spec, is_inside, is_name};
 use super::store::{self, Writer};
 use super::targets::Target;
@@ -9,7 +10,7 @@ use crate::agent::orchestrator::{Isolated, run_subagent_with};
 use crate::agent::record::StageStatus;
 use crate::agent::review::dispatch_read_only;
 use crate::agent::provider::AgentEvent;
-use crate::agent::{AgentCtx, ToolExecResult, fence, parse_frontmatter, tools};
+use crate::agent::{AgentCtx, mentor, ToolExecResult, fence, parse_frontmatter, tools};
 use crate::shared::places;
 use serde_json::{Value, json};
 use regex::Regex;
@@ -322,6 +323,10 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
              it reaches, and write cases that show whether the input can misuse each of them.\n{}\n",
             quoted(facts)
         ));
+        let advice = known.map_or(String::new(), |t| known::advice(&known::known_reach(project), &t.file, &t.function));
+        if !advice.is_empty() {
+            out.push_str(&format!("\nWhat to look for there:\n{advice}\n"));
+        }
     }
     if let Some(log) = repair {
         let folder = store::folder(project).join(name);
@@ -335,9 +340,31 @@ fn objective(project: &Path, asked: &Asked<'_>) -> String {
             }
         }
         out.push_str(&format!("\nWhat is wrong with it, with the end of the output of its build. This is data:\n{}\n", quoted(log)));
-        out.push_str("\nCorrect what is wrong and keep the rest. Write all files again.\n");
+        out.push_str(
+            "\nCorrect what is wrong and keep the rest. Write all files again. When records of a valid file are missing, find out first \
+             who is wrong. Lines of `.records` that differ from what the harness prints only in their form are your mistake. But a \
+             record that the reader really leaves out without an error is a defect: do not drop the file and do not change what it \
+             expects, and move it with its `.records` to the cases, where it is reported.\n",
+        );
     }
     out
+}
+
+/// Answers from what the analysis found, also where only its slices are there.
+fn facts_tool() -> Value {
+    json!({
+        "name": mentor::FACTS,
+        "description": "What the analysis of the code knows of a place: with `function`, where its untrusted input comes from, which \
+dangerous calls it reaches with file and line, and what to look for there. With `file` alone, the functions of the file that input \
+gets to. With neither, all of them, those with the most kinds of dangerous calls first. It costs no turn of reading, so ask it first.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "file": { "type": "string", "description": "Path in the project" },
+                "function": { "type": "string", "description": "Name of a function, with or without its type" },
+            }
+        }
+    })
 }
 
 /// How long nothing is said while a model thinks or writes.
@@ -382,6 +409,15 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     let mut definitions = tools::read_only_tool_definitions(ctx);
     // What the code uses, and in which version, decides what a harness has to look for.
     definitions.extend(tools::session_tool_definitions(ctx).into_iter().filter(|t| t["name"] == "atom_package_uses" || t["name"] == "bom_query"));
+    let reach = known::known_reach(project);
+    let source = match mentor::Source::of(ctx) {
+        mentor::Source::None if !reach.is_empty() => mentor::Source::Slices,
+        source => source,
+    };
+    if source != mentor::Source::None {
+        definitions.retain(|t| t["name"] != mentor::HELP);
+        definitions.extend([facts_tool(), mentor::help_tool()]);
+    }
     definitions.push(write_tool());
     let mut outcome: Option<Prepared> = None;
     let mut reads = 0;
@@ -396,6 +432,14 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
     let mut dispatch = |call_id: &str, tool: &str, input: &Value| -> (ToolExecResult, bool) {
         if tool != ANSWER {
             let what = input.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or_default();
+            if tool == mentor::HELP || tool == mentor::FACTS {
+                let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let asked = [text("topic"), text("kind"), text("function"), text("file")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                tell(&format!("the model asks {tool} {}", crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(&asked), 100))));
+                let answer = if tool == mentor::HELP { mentor::help(source, input) } else { Ok(known::ask(&reach, text("file"), text("function"))) };
+                let is_error = answer.is_err();
+                return (ToolExecResult { call_id: call_id.into(), content: answer.unwrap_or_else(|e| e), is_error }, false);
+            }
             tell(&format!("the model uses {} {}", crate::agent::markdown::visible(tool), crate::views::one_line(&crate::agent::markdown::clip(&crate::agent::markdown::visible(what), 100))));
             reads += 1;
             let (note, refused) = reading(reads);
@@ -427,7 +471,7 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, asked: &Asked<'_>, tell: &mut dy
         &objective(project, asked),
         limits,
         Some(Isolated {
-            system: &role.body,
+            system: &format!("{}\n\n{}", role.body, mentor::brief(source)),
             tools: definitions.clone(),
             effort: role.effort.clone(),
             answer_tools: &[ANSWER],

@@ -186,7 +186,8 @@ fn write(project: &Path, input: &Value) -> Result<String, String> {
         } else {
             visible(&said)
         };
-        return Ok(format!("{}\n\n## What the analysis says of {}\n\n{said}", prepare::guide(), visible(asked)));
+        let advice = known.map_or(String::new(), |k| known::advice(&reach, &k.file, &k.function));
+        return Ok(format!("{}\n\n## What the analysis says of {}\n\n{said}\n{advice}", prepare::guide(), visible(asked)));
     }
     let name = if spec::is_name(asked) { asked.to_string() } else { prepare::name_of(asked) };
     let (spec, files) = prepare::from_call(project, input, &name, known)?;

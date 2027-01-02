@@ -35,6 +35,7 @@ pub mod ground;
 pub mod group;
 pub mod redact;
 pub mod markdown;
+pub mod mentor;
 pub mod rate;
 pub mod record;
 pub mod state;
@@ -797,6 +798,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         return ToolExecResult { call_id: call_id.into(), content: why, is_error: true };
     }
     let result = match name {
+        mentor::HELP => wrap_result(call_id, mentor::help(mentor::Source::from(env.engine.is_some(), env.backend.map(|b| b.backend_name())), input)),
         "atom_traversal_docs" => traversal_docs_dispatch(call_id, input),
         "atom_summary" => engine_request(env, call_id, "summary", input),
         "atom_query" => engine_request(env, call_id, "query", input),
@@ -1634,6 +1636,7 @@ pub(crate) fn drive(
     let mut max_tokens = ctx.max_tokens;
     let mut continued = 0;
     let mut effort = turns.effort;
+    let mut coach = mentor::Coach::new(turns.tools);
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
         return ending;
     }
@@ -1766,6 +1769,7 @@ pub(crate) fn drive(
                     .cloned()
                     .collect();
                 let mut results = run(&allowed);
+                coach.look(&allowed, &mut results);
                 for (id, _, _) in &calls {
                     match results.iter().position(|r| r.call_id == *id) {
                         Some(i) => {

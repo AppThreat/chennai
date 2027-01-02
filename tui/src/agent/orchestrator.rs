@@ -117,6 +117,11 @@ fn scoped_tools(ctx: &AgentCtx, allowed: Option<&[String]>) -> Vec<Value> {
     {
         defs.extend(backend.tool_definitions());
     }
+    // A role that works with the analysis can ask how, without its list saying so.
+    let works_with_it = defs.iter().filter_map(|t| t["name"].as_str()).any(|n| n.starts_with("atom_") || crate::shared::backend::backend_command(n).is_some());
+    if works_with_it && !defs.iter().any(|t| t["name"] == super::mentor::HELP) {
+        defs.push(super::mentor::help_tool());
+    }
     defs
 }
 

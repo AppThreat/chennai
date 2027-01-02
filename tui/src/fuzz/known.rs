@@ -5,7 +5,7 @@
 //! The choice of targets, the template and the model all start from it, so that no one has to guess.
 
 use super::store;
-use crate::agent::{AgentCtx, seal};
+use crate::agent::{AgentCtx, mentor, seal};
 use crate::bom::uses::Use;
 use crate::agent::fingerprint::relative_file;
 use crate::scan::run::{Options, REACHABLES};
@@ -234,6 +234,46 @@ pub fn said(reach: &Reach, file: &str, function: &str) -> String {
     told(of(reach, file, function), &[], file, function)
 }
 
+/// The answer to a question about the code: of a function, of the functions of a file that input gets to, or
+/// of the files where it does.
+pub fn ask(reach: &Reach, file: Option<&str>, function: Option<&str>) -> String {
+    let named = function.map(bare);
+    let fits = |f: &str, name: &str| file.is_none_or(|w| f == w || f.ends_with(&format!("/{w}"))) && named.is_none_or(|n| n == name);
+    let found: Vec<(&(String, String), &Known)> = reach.iter().filter(|((f, name), _)| fits(f, name)).collect();
+    if found.is_empty() {
+        return "Nothing is known of this place, which is not a no: the analysis found no path from untrusted input through it. \
+                Ask without `function` for the other functions of the file, or read the code."
+            .into();
+    }
+    if named.is_some() {
+        let one = |((file, function), known): &(&(String, String), &Known)| {
+            let advice = mentor::advice(known.calls.iter().map(|c| c.kind.as_str()), true);
+            format!("{function} in {file}\n{}\n{}", told(Some(known), &[], file, function), advice.join("\n"))
+        };
+        return found.iter().take(5).map(one).collect::<Vec<_>>().join("\n");
+    }
+    let mut lines: Vec<(usize, String)> = found
+        .iter()
+        .map(|((file, function), known)| {
+            let kinds: BTreeSet<&str> = known.calls.iter().map(|c| c.kind.as_str()).filter(|k| !k.is_empty()).collect();
+            let gets = if kinds.is_empty() { String::new() } else { format!("; it gets to {}", kinds.iter().copied().collect::<Vec<_>>().join(", ")) };
+            (kinds.len(), format!("{function} in {file}: {}{gets}", known.how))
+        })
+        .collect();
+    lines.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let more = lines.len().saturating_sub(2 * MOST_TOLD);
+    let mut out: Vec<String> = lines.into_iter().take(2 * MOST_TOLD).map(|(_, line)| line).collect();
+    if more > 0 {
+        out.push(format!("and {more} more. Name a file to see less"));
+    }
+    out.join("\n")
+}
+
+/// What to look for at the calls that the input of `function` gets to.
+pub fn advice(reach: &Reach, file: &str, function: &str) -> String {
+    of(reach, file, function).map_or(String::new(), |k| mentor::advice(k.calls.iter().map(|c| c.kind.as_str()), true).join("\n"))
+}
+
 /// The analysis that is open while a model writes, and what it says of the target.
 #[derive(Default)]
 pub struct Facts {
@@ -428,6 +468,11 @@ mod tests {
         // An older form has them below a key, and no flow is no error.
         assert_eq!(of_slices(&serde_json::json!({"reachables": slices}), Path::new("/nowhere")).len(), 3);
         assert!(of_slices(&serde_json::json!([{"flows": []}]), Path::new("/nowhere")).is_empty());
+
+        // A question without a function gets the functions, and one with it also what to look for.
+        assert!(ask(&reach, Some("b.js"), None).contains("run in lib/b.js") && ask(&reach, None, Some("none")).starts_with("Nothing is known"));
+        let said = ask(&reach, None, Some("Tar.unpack"));
+        assert!(said.contains("It reaches execSync (code-execution) at lib/b.js:12") && said.contains("It gets to a command."), "{said}");
 
         // Given as a file, they count for the files that the project has.
         let dir = tempfile::tempdir().unwrap();

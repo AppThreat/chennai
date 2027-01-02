@@ -8,6 +8,7 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | --- | --- |
 | `open_project` | Opens a project, an `.atom` file, a binary with a blint report or a saved BOM. Call it first. |
 | `scan` | Analyzes a project, applies the rules to it or to what changed `since` a revision, and records the findings. Offered only when the person started the server with `--allow-analysis`. |
+| `help` | What the analysis knows and how it is written down, which question to ask first, how to judge a path, and what to look for at each kind of dangerous call |
 | `summary`, `query` | What the analysis holds, and lists of entities of one kind |
 | `flows` | Whether untrusted input arrives at a dangerous call |
 | `callsites`, `callgraph` | Where a function is called, who calls a method and what it calls |
