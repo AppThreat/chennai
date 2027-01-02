@@ -410,6 +410,21 @@ mod tests {
         assert!(names(dir.path()).is_empty(), "a request alone is no target");
     }
 
+    /// A folder, opened so that its date can be changed.
+    fn to_date(folder: &Path) -> std::fs::File {
+        let mut options = std::fs::File::options();
+        #[cfg(unix)]
+        options.read(true);
+        // Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS, and its
+        // date needs FILE_WRITE_ATTRIBUTES.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(
+            std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, 0x100),
+            0x0200_0000,
+        );
+        options.open(folder).unwrap()
+    }
+
     #[test]
     fn old_builds_go_when_they_take_too_much_and_held_ones_stay() {
         let dir = tempfile::tempdir().unwrap();
@@ -419,7 +434,7 @@ mod tests {
             std::fs::create_dir_all(targets.join(name)).unwrap();
             std::fs::write(all.join(name).join("bin"), [0; 100]).unwrap();
             let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + at as u64);
-            std::fs::File::open(all.join(name)).unwrap().set_modified(time).unwrap();
+            to_date(&all.join(name)).set_modified(time).unwrap();
         }
         let lock = std::fs::File::create(targets.join("held").join(LOCK)).unwrap();
         lock.lock().unwrap();
