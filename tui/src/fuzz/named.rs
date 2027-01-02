@@ -3,12 +3,15 @@
 //! It is a search for the name as a word and no proof of a call. That nothing names a function is the
 //! stronger half: then no line of the project calls it directly.
 
-use super::{Run, store};
+use super::{Found, Run, store};
 use std::collections::{BTreeSet, HashMap};
+use regex::Regex;
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// How many places a model is shown.
 const SHOWN: usize = 12;
+const MOST_SIBLINGS: usize = 40;
 /// Larger files are data or were generated.
 const MOST_BYTES: u64 = 4 << 20;
 /// Files in which a name is a word of a text, or repeats a definition.
@@ -67,6 +70,33 @@ pub fn places(project: &Path, run: &Run) -> Option<Vec<Place>> {
     Some(out)
 }
 
+/// Other lines of the project that make the same call as the line that failed, such as `XDocument.Parse(`
+/// for `XDocument.Load(`: a library that fails on an input fails wherever it gets one.
+pub fn siblings(project: &Path, found: &Found) -> Vec<String> {
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Za-z_]\w+)(\.|::)\w+\(").unwrap());
+    let Some(own) = found.own_place() else { return Vec::new() };
+    let Ok(bytes) = store::read_back(&project.join(&own.file), MOST_BYTES) else { return Vec::new() };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let Some(line) = own.line.and_then(|l| text.lines().nth((l as usize).checked_sub(1)?)) else { return Vec::new() };
+    let names: BTreeSet<String> = CALL.captures_iter(line).filter(|c| !["self", "this", "super"].contains(&&c[1])).map(|c| format!("{}{}", &c[1], &c[2])).collect();
+    let ending = own.file.rsplit('.').next().unwrap_or_default();
+    let mut out = Vec::new();
+    for file in crate::agent::patch::project_files(project).unwrap_or_default() {
+        if file.rsplit('.').next() != Some(ending) || crate::scan::is_test(&file) || crate::scan::is_example(&file) {
+            continue;
+        }
+        let Ok(bytes) = store::read_back(&project.join(&file), MOST_BYTES) else { continue };
+        for (at, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            let calls = CALL.captures_iter(line).any(|c| names.contains(&format!("{}{}", &c[1], &c[2])));
+            if calls && !(file == own.file && Some(at as u32 + 1) == own.line) {
+                out.push(format!("{file}:{}: {}", at + 1, crate::agent::markdown::clip(line.trim(), 160)));
+            }
+        }
+    }
+    // What is called everywhere says nothing about this failure.
+    if out.len() > MOST_SIBLINGS { Vec::new() } else { out }
+}
+
 /// Those of `names` that one line alone of all `texts` has, which is where they are defined.
 pub fn once(texts: &[(String, String)], names: &BTreeSet<String>) -> BTreeSet<String> {
     let mut lines: HashMap<&str, usize> = HashMap::new();
@@ -112,6 +142,19 @@ mod tests {
 
     fn run(file: &str, function: &str, line: u32) -> Run {
         Run { file: file.into(), function: function.into(), line: Some(line), ..Run::default() }
+    }
+
+    #[test]
+    fn the_same_call_at_other_places() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tests")).unwrap();
+        let text = "class A {\n  void Own(string f) {\n    var d = XDocument.Load(f);\n  }\n  void Other(string t) {\n    var d = XDocument.Parse(t);\n    this.Own(t);\n  }\n}\n";
+        std::fs::write(dir.path().join("A.cs"), text).unwrap();
+        std::fs::write(dir.path().join("tests/B.cs"), text).unwrap();
+        let place = |line| super::super::Place { function: "A.Own".into(), file: "A.cs".into(), line: Some(line), package: None };
+        let found = |line| Found { kind: "panic".into(), stack: vec![place(line)], ..Found::default() };
+        assert_eq!(siblings(dir.path(), &found(3)), ["A.cs:6: var d = XDocument.Parse(t);"]);
+        assert!(siblings(dir.path(), &found(7)).is_empty() && siblings(dir.path(), &found(90)).is_empty() && siblings(dir.path(), &Found::default()).is_empty());
     }
 
     #[test]

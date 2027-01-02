@@ -25,6 +25,8 @@ Answer once with `fuzz_review`:
 - `refuted` when the code shows one of the reasons above. Give the `ground`, and in `citations` the file and line of each piece of code that it rests on. A name that sounds safe is no evidence: read what it does.
 - `not_assessed` when neither can be shown, and say what is missing.
 
+The same mistake can matter at another place. When the failure is in a call that the project makes elsewhere too, you are given those lines. Read the ones that could take input of this attacker, and name in `elsewhere` each that does and has no better check, whatever your verdict on this one is. They are tried later by running them, so leave out what you did not read.
+
 `exposure` says how the input arrives: `network` when the code itself takes it from the network, `local` when someone hands over a file or a folder. `privileges` is what the attacker needs for it at that place: `none`, `low` for an account or the rights of an ordinary user, `high` for those of an administrator. `attacker` says in a few words by whom you judged.
 
 Keep the reason to four plain sentences. A refutation does not remove the result. It lowers it and tells a person why, so do not stretch a reason to be rid of it, and do not uphold what you could not follow.

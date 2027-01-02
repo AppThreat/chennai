@@ -341,6 +341,10 @@ fn about_review(review: &Review) -> String {
     if !review.against.is_empty() {
         out.push_str(&format!("Against the refutation: {}.\n\n", inline(review.against.trim_end_matches('.'))));
     }
+    if !review.elsewhere.is_empty() {
+        let places: Vec<String> = review.elsewhere.iter().map(|p| code_span(p)).collect();
+        out.push_str(&format!("By that review the same mistake may take such input at {} as well. Nothing was run there.\n\n", places.join(", ")));
+    }
     out
 }
 

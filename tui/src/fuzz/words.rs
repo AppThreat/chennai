@@ -283,6 +283,9 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
             if !review.against.is_empty() {
                 line(&format!("  Against the refutation: {}.", review.against.trim_end_matches('.')));
             }
+            if !review.elsewhere.is_empty() {
+                line(&format!("  The same mistake may take input of this attacker at {}. Nothing was run there, and `chennai fuzz prepare` with that function tries it.", review.elsewhere.join(", ")));
+            }
             if !review.refuted() {
                 line(&format!("  For its maintainers: chennai fuzz advisory {}", found.id));
             }

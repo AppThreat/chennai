@@ -187,6 +187,8 @@ That an input fails says nothing about who can send it, or whether the harness u
 - **refuted**: the harness uses the code as nobody else does, the input comes only from someone who is trusted, whoever can send it may do all that anyway, a check stops it on the way, the behavior is meant to be so, or the code does not run. It has to cite the code that shows it.
 - **not assessed**: neither could be shown.
 
+The refuter is also given the other lines of the project that make the call that failed. Where one of them takes input of this attacker, the answer names it as a place to look at next. Nothing was run there, and chennai says so.
+
 A refutation never removes a result, because the failure was measured. It makes it a low one and says why, and you decide. Memory that an attacker can corrupt is high only after the result was upheld. Everything else keeps the severity of its kind, which is medium at most.
 
 The refuter is not optional. Without a key for a model a result is listed as "not reviewed", and nothing is written up for the maintainers until `chennai fuzz review` or [your coding agent](#from-your-coding-agent) has tried to disprove it. A later run takes an answer over while the harness, the attacker and the code that it rests on are the same.

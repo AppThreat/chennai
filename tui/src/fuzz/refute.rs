@@ -24,6 +24,7 @@ pub const TOOL: &str = "fuzz_review";
 const ROLE: &str = include_str!("../../agents/roles/fuzz-refuter.md");
 const MOST_REASON: usize = 2000;
 const MOST_CITATIONS: usize = 20;
+const MOST_ELSEWHERE: usize = 5;
 /// How many results are reviewed at a time.
 const AT_ONCE: usize = 3;
 /// The least that one review is given when the tokens are shared out.
@@ -70,6 +71,9 @@ pub struct Review {
     pub privileges: Privileges,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citations: Vec<Location>,
+    /// Other places, as `file:line`, where the same mistake takes input of the attacker. Nothing was run there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<String>,
     /// What the analysis says against a refutation.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub against: String,
@@ -160,6 +164,15 @@ impl Review {
                 visible(&run.function)
             ));
         }
+        let named_places = input["elsewhere"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut elsewhere: Vec<String> = named_places.iter().filter_map(Value::as_str).map(|p| p.trim().to_string()).collect();
+        if let Some(wrong) = elsewhere.iter().find(|p| !advisory::is_place(project, p)) {
+            return Err(format!("'{}' in 'elsewhere' is not a line of this project, as file:line", visible(wrong)));
+        }
+        let own = found.own_place().map(|p| format!("{}:{}", p.file, p.line.unwrap_or(0)));
+        elsewhere.retain(|p| Some(p) != own.as_ref());
+        elsewhere.dedup();
+        elsewhere.truncate(MOST_ELSEWHERE);
         let says_no_way = matches!(ground, Some(RefutationGround::TrustedInput | RefutationGround::DeadCode));
         let reach = known::known_reach(project);
         let against = known::of(&reach, &run.file, &run.function).filter(|_| says_no_way).map(|k| format!("the analysis says of the function: {}", k.how));
@@ -172,6 +185,7 @@ impl Review {
             exposure,
             privileges,
             citations,
+            elsewhere,
             against: against.unwrap_or_default(),
             basis: String::new(),
         };
@@ -219,6 +233,11 @@ real callers, and follow the input back to where it comes in. A refutation lower
                 "exposure": { "type": "string", "enum": ["network", "local", "unknown"], "description": "network only when the code itself takes this input from the network" },
                 "privileges": { "type": "string", "enum": ["none", "low", "high"], "description": "What the attacker needs there: nothing, an account, or the rights of an administrator" },
                 "attacker": text("By whom you judged, in a few words"),
+                "elsewhere": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Other places, as file:line, where the same mistake or the same call takes input that this attacker can send. Only those that you read"
+                },
                 "citations": {
                     "type": "array",
                     "items": { "type": "object", "properties": { "file": { "type": "string" }, "line": { "type": "integer" } }, "required": ["file", "line"] },
@@ -244,6 +263,10 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, run: &Run, found: &Found, tokens
     let named = named::told(project, run);
     if !named.is_empty() {
         objective.push_str(&format!("\nWho names the function:\n{}\n", super::prepare::quoted(&named)));
+    }
+    let same = named::siblings(project, found);
+    if !same.is_empty() {
+        objective.push_str(&format!("\nOther lines with the same call, each of which can take other input:\n{}\n", super::prepare::quoted(&same.join("\n"))));
     }
     let question = Question { name: "fuzz-refuter", role: ROLE, objective: &objective, tokens, tool: tool() };
     ask(ctx, &reach, question, tell, &|input| Review::of(project, run, found, input))
@@ -315,9 +338,9 @@ pub fn all(ctx: &AgentCtx, project: &Path, run: &mut Run, again: &[String], tell
         }
         work();
     });
-    let mut run = kept.into_inner().unwrap();
+    let run = kept.into_inner().unwrap();
     run.reviewing = false;
-    keep(&mut run);
+    keep(run);
     failed.into_inner().unwrap()
 }
 
@@ -381,6 +404,8 @@ mod tests {
             Review::of(dir.path(), &run, &run.results[0], &all)
         };
         assert!(of(json!({})).unwrap().upheld());
+        assert_eq!(of(json!({"elsewhere": ["src/reader.py:1", "src/reader.py:2"]})).unwrap().elsewhere.len() + of(json!({})).unwrap().elsewhere.len(), 1);
+        assert!(of(json!({"elsewhere": ["src/reader.py:900"]})).unwrap_err().contains("elsewhere"));
         for wrong in [json!({"entry": ""}), json!({"entry": "src/reader.py:9"}), json!({"entry": "/etc/passwd:1"}), json!({"reason": " "}), json!({"result": "fuzz-1"}), json!({"verdict": "yes"})] {
             assert!(of(wrong.clone()).is_err(), "{wrong}");
         }
