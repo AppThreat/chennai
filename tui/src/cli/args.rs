@@ -1273,7 +1273,7 @@ pub enum FuzzCommand {
     ///
     /// With a key for a model, the model reads the code and writes them. Without one a template is used.
     Prepare {
-        /// The name of a target or of its function, or what to test in your own words.
+        /// The name of a target or of its function, a place as file:line, or what to test in your own words.
         target: String,
         /// Project directory (default: cwd).
         #[arg(long, default_value = ".")]

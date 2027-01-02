@@ -670,7 +670,8 @@ fn write(project: &Path, asked: &str, how: &How<'_>, o: &FuzzModel, as_json: boo
             None => known::known_reach(project),
         };
         let found = targets::find(project, &reach, None).unwrap_or_else(|e| refuse(&e));
-        let known = found.iter().find(|t| t.name == asked || t.function == asked);
+        let known = targets::meant(project, &found, asked);
+        let known = known.as_ref();
         let name = known.map_or_else(|| prepare::name_of(asked), |k| k.name.clone());
         let ctx = (!how.template).then(|| model(project, o)).flatten();
         match (ctx, known) {

@@ -34,7 +34,7 @@ chennai fuzz advisory fuzz-1a2b3c4d           # write it up for the maintainers
 | --- | --- | --- |
 | `targets [PATH]` | Lists functions that read input, the best first, each with the reason and whether untrusted input reaches it. `--since REV` looks only at changed files, `--no-analysis` leaves out where input comes from, and `--all` shows the long list | no |
 | `hunt [REQUEST]` | Has [recon and hunters](#recon-and-hunters) read the project and name what to fuzz and for which defects. With `--allow-fuzz --accept-harness` it goes on to write, run and review the best targets | with `--allow-fuzz` |
-| `prepare TARGET` | Writes the target, described below. With `--allow-fuzz` it is also built and tried, and the model corrects what does not work, up to three times | with `--allow-fuzz` |
+| `prepare TARGET` | Writes the target, described below. `TARGET` is a name from the list, a function, a place as `file:line`, which means the function around it, or your own words. With `--allow-fuzz` it is also built and tried, and the model corrects what does not work, up to three times | with `--allow-fuzz` |
 | `run [TARGET]` | Fuzzes it, and has [a refuter](#the-refuter) try to disprove each confirmed result | with `--allow-fuzz` |
 | `resume [RUN]` | Goes on with a run that was paused or broken off. `--more-time SECONDS` adds time | with `--allow-fuzz` |
 | `repeat RESULT` or a file | Tries one input again in new processes. The status is 1 while it fails | with `--allow-fuzz` |
@@ -187,7 +187,7 @@ That an input fails says nothing about who can send it, or whether the harness u
 - **refuted**: the harness uses the code as nobody else does, the input comes only from someone who is trusted, whoever can send it may do all that anyway, a check stops it on the way, the behavior is meant to be so, or the code does not run. It has to cite the code that shows it.
 - **not assessed**: neither could be shown.
 
-The refuter is also given the other lines of the project that make the call that failed. Where one of them takes input of this attacker, the answer names it as a place to look at next. Nothing was run there, and chennai says so.
+The refuter is also given the other lines of the project that make the call that failed. Where one of them takes input of this attacker, the answer names it as a place to look at next, and `prepare` takes that place. Nothing was run there, and chennai says so.
 
 A refutation never removes a result, because the failure was measured. It makes it a low one and says why, and you decide. Memory that an attacker can corrupt is high only after the result was upheld. Everything else keeps the severity of its kind, which is medium at most.
 

@@ -198,7 +198,8 @@ fn write(project: &Path, input: &Value) -> Result<String, String> {
     let asked = input["name"].as_str().unwrap_or_default().trim();
     let reach = known::known_reach(project);
     let found = targets::find(project, &reach, None)?;
-    let known = found.iter().find(|t| t.name == asked);
+    let known = targets::meant(project, &found, asked);
+    let known = known.as_ref();
     if input.get("files").is_none() {
         let said = known.map_or(String::new(), |k| known::said(&reach, &k.file, &k.function));
         let said = if said.is_empty() {
@@ -213,7 +214,7 @@ fn write(project: &Path, input: &Value) -> Result<String, String> {
         }
         return Ok(format!("{}\n\n## What the analysis says of {}\n\n{said}\n{advice}", prepare::guide(), visible(asked)));
     }
-    let name = if spec::is_name(asked) { asked.to_string() } else { prepare::name_of(asked) };
+    let name = known.map_or_else(|| if spec::is_name(asked) { asked.to_string() } else { prepare::name_of(asked) }, |k| k.name.clone());
     let (spec, files) = prepare::from_call(project, input, &name, known)?;
     let prepared = prepare::save(project, &spec, &files, Writer::Model, false)?;
     Ok(format!("{} is written to {}: {}. Nothing was run.", prepared.name, prepared.folder.display(), prepared.files.join(", ")))

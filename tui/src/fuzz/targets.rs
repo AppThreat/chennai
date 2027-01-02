@@ -466,6 +466,86 @@ fn name_for(target: &Target, taken: &BTreeSet<String>) -> String {
     free.unwrap_or_else(|| (2..).map(|n| format!("t{n}-{stem}-{short}")).find(|n| !taken.contains(n)).unwrap_or_default())
 }
 
+static HEAD: LazyLock<Regex> = LazyLock::new(|| regex(r"([A-Za-z_$][\w$]*[?!]?)\s*(?:<[^()]*>|\[[^()\]]*\])?\s*(?:=\s*(?:async\s+)?(?:function\s*)?)?\("));
+static DEFINES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\b(?:def|fn|func|fun|function|sub|let|const|member|public|private|protected|internal|static|async|override|virtual|void|inline|extern)\b|^\s*[\w$<>\[\],.?*&:\s]+\)?\s*(?:\{|$)")
+});
+
+/// The function of a project that `asked` means: the name of a target, its function, or a place as
+/// `file:line`, which a hunter and a refuter name. A function at a place need not be on the list.
+pub fn meant(project: &Path, found: &[Target], asked: &str) -> Option<Target> {
+    if let Some(target) = found.iter().find(|t| t.name == asked || t.function == asked) {
+        return Some(target.clone());
+    }
+    let (file, line) = asked.rsplit_once(':')?;
+    let line: u32 = line.parse().ok()?;
+    let language = match file.rsplit('.').next()? {
+        "go" => Language::Go,
+        "rs" => Language::Rust,
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" => Language::C,
+        "js" | "ts" | "mjs" | "cjs" | "mts" | "cts" => Language::Javascript,
+        _ => languages::methods(file, "")?.0,
+    };
+    if !super::advisory::is_place(project, asked) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&store::read_back(&project.join(file), MOST_FILE).ok()?).into_owned();
+    let (at, function) = function_at(&text, line)?;
+    let bare = |name: &str| name.rsplit(['.', ':']).next().unwrap_or_default().to_string();
+    // The list knows the class, and has its name already.
+    if let Some(target) = found.iter().find(|t| t.file == file && bare(&t.function) == function && t.line.is_none_or(|l| l.abs_diff(at) <= 3)) {
+        return Some(target.clone());
+    }
+    let mut target = Target {
+        language,
+        function,
+        file: file.into(),
+        line: Some(at),
+        input: "other".into(),
+        why: vec![format!("line {line} was asked for")],
+        ..Target::default()
+    };
+    target.name = name_for(&target, &found.iter().map(|t| t.name.clone()).chain(store::names(project)).collect());
+    Some(target)
+}
+
+/// The function around a line, with the line of its name. It goes by how far the lines are indented.
+fn function_at(text: &str, line: u32) -> Option<(u32, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let from = (line as usize).checked_sub(1)?;
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let names = |l: &str| {
+        let plain = l.trim_start();
+        if ["//", "#", "*", "/*", "'"].iter().any(|c| plain.starts_with(c)) || plain.ends_with(';') || !DEFINES.is_match(l) {
+            return None;
+        }
+        let name = HEAD.captures_iter(l).map(|c| c[1].to_string()).find(|n| n != "function" && n != "func" && n != "async")?;
+        let word = name.to_lowercase();
+        let no_function = ["if", "for", "foreach", "while", "switch", "catch", "using", "lock", "fixed", "match", "return", "when", "with", "elseif", "until", "unless", "synchronized", "new"];
+        (!no_function.contains(&word.as_str()) && !plain.starts_with("return ") && !plain.starts_with("else") && !plain.starts_with("} ")).then_some(name)
+    };
+    // The line may be the one that names the function.
+    let own = lines.get(from)?;
+    if let Some(name) = names(own).filter(|_| lines.iter().skip(from + 1).find(|l| !l.trim().is_empty()).is_some_and(|l| indent(l) > indent(own) || l.trim() == "{")) {
+        return Some((line, name));
+    }
+    let mut least = if own.trim().is_empty() { usize::MAX } else { indent(own) };
+    for at in (0..from).rev() {
+        let l = lines[at];
+        if l.trim().is_empty() || indent(l) >= least {
+            continue;
+        }
+        if let Some(name) = names(l) {
+            return Some((at as u32 + 1, name));
+        }
+        // A parameter list over several lines ends with a line of its own.
+        if !l.trim_start().starts_with([')', '{']) {
+            least = indent(l);
+        }
+    }
+    None
+}
+
 /// The targets of a project, the best first. With `only`, those in these files.
 pub fn find(project: &Path, reach: &Reach, only: Option<&BTreeSet<String>>) -> Result<Vec<Target>, String> {
     let mut all: Vec<Target> = Vec::new();
@@ -607,6 +687,31 @@ mod tests {
             [pair("parseLock", "string"), pair("readPlist", "path"), pair("decode", "bytes"), pair("parseIt", "string")]
         );
         assert!(of("lib/a.test.js", js).is_empty());
+    }
+
+    #[test]
+    fn a_place_means_the_function_around_it() {
+        let at = |text: &str, line| function_at(text, line).map(|(l, n)| (l, n));
+        let cs = "class A\n{\n    /// Reads (one).\n    private void ReadOne(string path)\n    {\n        try\n        {\n            var d = Parse(path);\n            foreach (var x in d.All(\"y\"))\n            {\n                Use(x);\n            }\n        }\n        catch (Exception) { }\n    }\n\n    static int Two(\n        string a,\n        int b)\n    {\n        return a.Length;\n    }\n}\n";
+        for line in [4, 8, 11] {
+            assert_eq!(at(cs, line), Some((4, "ReadOne".into())), "{line}");
+        }
+        assert_eq!(at(cs, 21), Some((17, "Two".into())));
+        assert_eq!(at(cs, 1), None);
+        let py = "class B:\n    def _read(self, x):\n        if f(x):\n            return g(x)\n\n    def other(self):\n        pass\n";
+        assert_eq!((at(py, 4), at(py, 7)), (Some((2, "_read".into())), Some((6, "other".into()))));
+        let js = "const readIt = async (a) => {\n  for (const b of c(a)) {\n    use(b);\n  }\n};\nfunction two(a) {\n  return one(a);\n}\n";
+        assert_eq!((at(js, 3), at(js, 7)), (Some((1, "readIt".into())), Some((6, "two".into()))));
+        let go = "func (d *Dec) next(r io.Reader) error {\n\treturn d.read(r)\n}\n";
+        assert_eq!(at(go, 2), Some((1, "next".into())));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("A.cs"), cs).unwrap();
+        let found = find(dir.path(), &Reach::new(), None).unwrap();
+        let meant_by = |asked: &str| meant(dir.path(), &found, asked);
+        let target = meant_by("A.cs:8").unwrap();
+        assert!(target.function.ends_with("ReadOne") && target.language == Language::Dotnet && super::super::spec::is_name(&target.name), "{target:?}");
+        assert!(meant_by("A.cs:800").is_none() && meant_by("../A.cs:8").is_none() && meant_by("what reads packages").is_none());
     }
 
     #[test]
