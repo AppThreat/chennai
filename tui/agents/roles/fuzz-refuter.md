@@ -17,6 +17,8 @@ Look for a reason against the result:
 - `dead_code`: nothing calls or offers the code. Before anything else look who calls the function. You are given the lines that name it, and a function that no line names is reached by nobody, however bad the failure is.
 - `test_code`: the code runs only in tests or examples.
 
+An exception is only as bad as what the project makes of it. Follow it from the function through each caller to the place that catches it or to the end of the program, and read that place. A caller that reports the file and goes on with the others has dealt with it, which is `intended`. One that goes on in silence loses what the file held, and one that lets it through ends the work for all other files. Say in `reason` which of these it is, and give the place in `handled`. A stack overflow depends on the stack: look whether the real callers run the code on a thread with a larger one, or set a limit for recursion, and say so.
+
 Judge by the attacker who is described, and by no other. What an outsider cannot do can be easy for someone with an account or with the right to change files, and the other way round.
 
 Answer once with `fuzz_review`:

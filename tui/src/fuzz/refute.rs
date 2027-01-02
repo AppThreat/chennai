@@ -74,6 +74,9 @@ pub struct Review {
     /// Other places, as `file:line`, where the same mistake takes input of the attacker. Nothing was run there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elsewhere: Vec<String>,
+    /// Where the project catches the error, or from where it ends the program, as `file:line`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handled: String,
     /// What the analysis says against a refutation.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub against: String,
@@ -81,6 +84,19 @@ pub struct Review {
     /// that stays the same.
     #[serde(default)]
     pub basis: String,
+}
+
+/// What the driver of JavaScript prints for an error in a callback or in a promise that nobody waits for.
+const ALONE: &str = "chennai: no caller can catch this error";
+/// The same for one that the function threw, or with which its promise was rejected.
+const THROWN: &str = "chennai: the function threw this error to its caller";
+
+/// Whether the failure is an exception that came out of the reader, so that a caller can catch it.
+pub fn can_be_caught(run: &Run, found: &Found) -> bool {
+    use super::spec::Language;
+    let throws = Language::parse(&run.language).is_some_and(|l| l == Language::Javascript || super::languages::driver(l).is_some());
+    // .NET ends the program itself when the stack is full.
+    throws && found.kind == "panic" && found.summary != "stack overflow" && !found.output.contains(ALONE)
 }
 
 impl Review {
@@ -164,6 +180,13 @@ impl Review {
                 visible(&run.function)
             ));
         }
+        let handled = text("handled").to_string();
+        if verdict == record::Verdict::Upheld && can_be_caught(run, found) && !advisory::is_place(project, &handled) {
+            return Err("this failure is an exception that the harness passed on, so the real callers may catch it. Follow it from the function up to the entry, and give in \
+                        'handled' the file and line of the first place that catches it, or of the last caller when nobody does. When the program goes on after that and says what \
+                        it left out, the result is refuted as intended"
+                .into());
+        }
         let named_places = input["elsewhere"].as_array().map(Vec::as_slice).unwrap_or_default();
         let mut elsewhere: Vec<String> = named_places.iter().filter_map(Value::as_str).map(|p| p.trim().to_string()).collect();
         if let Some(wrong) = elsewhere.iter().find(|p| !advisory::is_place(project, p)) {
@@ -186,6 +209,7 @@ impl Review {
             privileges,
             citations,
             elsewhere,
+            handled: if advisory::is_place(project, &handled) { handled } else { String::new() },
             against: against.unwrap_or_default(),
             basis: String::new(),
         };
@@ -202,11 +226,15 @@ fn basis(project: &Path, run: &Run, found: &Found, review: &Review) -> String {
     files.push(&run.file);
     files.extend(review.citations.iter().map(|c| c.file.as_str()));
     files.extend(review.entry.rsplit_once(':').map(|e| e.0));
+    files.extend(review.handled.rsplit_once(':').map(|e| e.0));
     files.sort_unstable();
     files.dedup();
     let harness = store::load(project, &run.target).map(|t| t.digest).unwrap_or_default();
     let mut all = Sha256::new();
     all.update(format!("{}\0{}\0{harness}\0", attacker(&run.attacker), run.request));
+    for measured in [ALONE, THROWN].into_iter().filter(|m| found.output.contains(m)) {
+        all.update(format!("{measured}\0"));
+    }
     for file in files.into_iter().filter(|f| super::spec::is_inside(f)) {
         all.update(format!("{file}\0"));
         all.update(store::read_back(&project.join(file), 16 << 20).unwrap_or_default());
@@ -230,6 +258,7 @@ real callers, and follow the input back to where it comes in. A refutation lower
                 "ground": { "type": "string", "enum": GROUNDS, "description": "Why it does not hold, for refuted" },
                 "reason": text("At most four sentences, with the way from the entry to the line that fails or with what stands against it"),
                 "entry": text("Where the input of the attacker comes in, as file:line of the project. Needed for upheld"),
+                "handled": text("For an exception: the first place that catches it on the way up from the function, or the last caller when nobody does, as file:line. Needed for upheld"),
                 "exposure": { "type": "string", "enum": ["network", "local", "unknown"], "description": "network only when the code itself takes this input from the network" },
                 "privileges": { "type": "string", "enum": ["none", "low", "high"], "description": "What the attacker needs there: nothing, an account, or the rights of an administrator" },
                 "attacker": text("By whom you judged, in a few words"),
@@ -260,6 +289,19 @@ pub fn by_model(ctx: &AgentCtx, project: &Path, run: &Run, found: &Found, tokens
         ));
     }
     objective.push_str(&advisory::shown_to_model(project, run, found, &reach));
+    if can_be_caught(run, found) {
+        // The other drivers call the function in a `try`, so what they report came out of it.
+        let seen = run.language != "javascript" || found.output.contains(THROWN);
+        objective.push_str(if seen {
+            "\nThis is measured, not a guess: the function threw this exception to its caller, or its promise was rejected with it. The harness caught it and threw it again, so that it \
+             counts. So a `try` or `catch` around the call in the project does catch it, also when the innermost lines of the stack are a callback. Only what the real callers do with it is open.\n"
+        } else {
+            "\nThe failure is an exception. Harnesses pass on what they catch so that it counts, so look in the harness whether it came out of the function. Then every caller in the \
+             project can catch it too, and that the program ended says nothing about them.\n"
+        });
+    } else if found.output.contains(ALONE) {
+        objective.push_str("\nThe error came out of a callback, or of a promise that nobody waits for, so no caller of the function can catch it.\n");
+    }
     let named = named::told(project, run);
     if !named.is_empty() {
         objective.push_str(&format!("\nWho names the function:\n{}\n", super::prepare::quoted(&named)));
@@ -289,7 +331,7 @@ pub fn carry(project: &Path, run: &mut Run) {
             continue;
         }
         let same = earlier.iter().filter(|r| r.id != run.id && r.target == run.target).flat_map(|r| &r.results).filter(|f| f.id == found.id);
-        let review = same.filter_map(|f| f.review.as_ref()).find(|r| r.basis == basis(project, run, found, r)).cloned();
+        let review = same.filter_map(|f| f.review.as_ref()).find(|r| r.basis == basis(project, run, found, r) && !(r.upheld() && r.handled.is_empty() && can_be_caught(run, found))).cloned();
         run.results[at].review = review;
     }
 }
@@ -418,6 +460,32 @@ mod tests {
         for wrong in [json!({"citations": []}), json!({"citations": [{"file": "src/reader.py", "line": 40}]}), json!({"ground": "duplicate"}), json!({"ground": ""})] {
             assert!(refutes(wrong.clone()).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn an_exception_is_followed_to_where_it_is_caught() {
+        let (dir, mut run) = open_result();
+        let of = |run: &Run, extra: Value| {
+            let mut all = upheld();
+            all.as_object_mut().unwrap().remove("handled");
+            all.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Review::of(dir.path(), run, &run.results[0], &all)
+        };
+        (run.language, run.results[0].kind) = ("javascript".into(), "panic".into());
+        assert!(of(&run, json!({})).unwrap_err().contains("'handled'") && of(&run, json!({"handled": "src/reader.py:900"})).is_err());
+        assert_eq!(of(&run, json!({"handled": "src/reader.py:1"})).unwrap().handled, "src/reader.py:1");
+        // What was measured since then is a reason to ask again.
+        let before = of(&run, json!({"handled": "src/reader.py:1"})).unwrap().basis;
+        run.results[0].output = format!("Uncaught RangeError: x\n\nNode.js v26\n{THROWN}");
+        assert_ne!(of(&run, json!({"handled": "src/reader.py:1"})).unwrap().basis, before);
+        // Nobody can catch what a callback throws, and a hang or a panic of Go is none.
+        run.results[0].output = format!("Uncaught RangeError: x\n\nNode.js v26\n{ALONE}");
+        assert!(of(&run, json!({})).is_ok() && [ALONE, THROWN].iter().all(|s| include_str!("drivers/node.mjs").contains(s.trim_start_matches("chennai: "))));
+        run.results[0].output.clear();
+        run.language = "go".into();
+        assert!(of(&run, json!({})).is_ok());
+        (run.language, run.results[0].kind) = ("python".into(), "hang".into());
+        assert!(of(&run, json!({})).is_ok());
     }
 
     #[test]

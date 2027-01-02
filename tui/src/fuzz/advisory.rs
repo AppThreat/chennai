@@ -334,6 +334,9 @@ fn about_review(review: &Review) -> String {
     if !review.entry.is_empty() {
         out.push_str(&format!("The input of this attacker comes in at {}.\n\n", code_span(&review.entry)));
     }
+    if !review.handled.is_empty() {
+        out.push_str(&format!("The error gets to {}.\n\n", code_span(&review.handled)));
+    }
     if !review.citations.is_empty() {
         let places: Vec<String> = review.citations.iter().map(|c| code_span(&format!("{}:{}", c.file, c.line.unwrap_or(1)))).collect();
         out.push_str(&format!("It rests on {}.\n\n", places.join(", ")));

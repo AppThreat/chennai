@@ -234,12 +234,18 @@ async function main() {
   const settled = watch();
   let fault = null;
   // An error in a callback has no one to answer to.
-  process.on("uncaughtException", (error) => end(error));
+  let alone = false;
+  process.on("uncaughtException", (error) => {
+    alone = true;
+    end(error);
+  });
   process.on("unhandledRejection", (error) => {
     fault ??= error;
+    alone = true;
   });
   const end = (error) => {
-    say(`Uncaught ${stackOf(error instanceof Error ? error : new Error(String(error)))}\n\nNode.js ${process.version}`);
+    const nobody = alone ? "no caller can catch this error" : "the function threw this error to its caller";
+    say(`Uncaught ${stackOf(error instanceof Error ? error : new Error(String(error)))}\n\nNode.js ${process.version}\nchennai: ${nobody}`);
     process.exit(70);
   };
   // What is loaded before this is not counted.
@@ -251,6 +257,7 @@ async function main() {
   // What a reader says about an input is for the one who writes the harness, and not for a search.
   const tells = !searches;
   const once = async (data, path) => {
+    alone = false;
     try {
       const given = fuzz(data, path);
       if (typeof given?.then === "function") await given;

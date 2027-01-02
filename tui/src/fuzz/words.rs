@@ -277,6 +277,9 @@ pub fn result(project: &Path, run: &Run, found: &Found) -> String {
             if !review.entry.is_empty() {
                 line(&format!("  The input comes in at {}.", review.entry));
             }
+            if !review.handled.is_empty() {
+                line(&format!("  The error gets to {}.", review.handled));
+            }
             if review.refuted() {
                 line("  The failure itself was shown, so the result stays, as a low one. Read the reason and decide.");
             }
