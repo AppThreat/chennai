@@ -1,0 +1,33 @@
+tui/agents/roles/fuzz-refuter.md
+  s_82116b7ae85d2f::t_4efa980eef508c 28-29
+tui/src/fuzz/refute.rs
+  s_82116b7ae85d2f::t_f109f8fa608b3b 341,343
+  s_82116b7ae85d2f::t_da35c56f1277a2 407
+  s_82116b7ae85d2f::t_4efa980eef508c 27,74-76,167-175,188,236-240,267-269,408
+  s_82116b7ae85d2f::t_004f4bd87c1b00 270
+tui/src/fuzz/words.rs
+  s_82116b7ae85d2f::t_4efa980eef508c 286-288
+tui/src/fuzz/advisory.rs
+  s_82116b7ae85d2f::t_4efa980eef508c 344-347
+tui/src/fuzz/named.rs
+  s_82116b7ae85d2f::t_4efa980eef508c 6,8,10,14,73-99,147-158
+  s_82116b7ae85d2f::t_c61cdcde7434fd 159
+docs/fuzzing.md
+  s_82116b7ae85d2f::t_f000b85346b3dd 190-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "92ade491c61ad03ff496ec79a7d57d29636d85fa",
+  "prompts": {},
+  "sessions": {
+    "s_82116b7ae85d2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e23e88ca-f274-4660-8714-0ff8a1c3665f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Prabhu Subramanian <prabhu@appthreat.com>"
+    }
+  }
+}
